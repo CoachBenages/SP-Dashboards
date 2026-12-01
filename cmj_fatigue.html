@@ -318,6 +318,25 @@ body.kiosk-locked .ed-pen{display:none}
 .banner-info{background:#E6EEF5;border-color:#B9CCDD;color:#002F55}
 .banner-info a{color:#002F55;font-weight:800}
 
+/* in season */
+.ins-tag{display:inline-block;font-size:11px;font-weight:800;padding:2px 8px;border-radius:5px;background:#E6EEF5;color:#002F55;border:1px solid #B9CCDD}
+.h4.ins{color:#002F55}
+.ins-group{margin:4px 0 10px}
+.ins-sport{font-size:12px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#002F55;margin-bottom:2px}
+.t-inseason{border-top-color:#7FA6C9}.t-inseason .tv{color:#C9DBEC}
+.ins-box{margin-top:18px;padding:14px;border:1.5px solid #B9CCDD;border-radius:10px;background:#F5F8FB;font-size:13px}
+.ins-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ins-sum{font-size:14px;margin:10px 0}
+#insBulkText{width:100%;min-height:150px;font-family:ui-monospace,Menlo,monospace;font-size:12px;padding:10px;border:1.5px solid var(--gray-border);border-radius:8px}
+.kx-tag.ins{background:#0A3A66;color:#C9DBEC}
+.kx-season{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.kx-season button{padding:16px 12px;border-radius:12px;border:1.5px solid var(--k-line);background:#001326;color:#C3CCD8;cursor:pointer;text-align:left}
+.kx-season button b{display:block;font-size:17px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#fff}
+.kx-season button span{font-size:12px}
+.kx-season button.on{background:#0A3A66;border-color:#FFFFFF;box-shadow:0 0 0 1px #FFFFFF,0 0 16px rgba(255,255,255,.22)}
+.dash-note{font-size:12px;color:var(--text-soft);margin:-6px 0 14px}
+.dash-note a{color:var(--navy);font-weight:700}
+
 </style>
 </head>
 <body>
@@ -386,6 +405,7 @@ body.kiosk-locked .ed-pen{display:none}
         <select id="sportSelect" onchange="loadDashboard()" style="padding:8px 12px;border:1.5px solid var(--gray-border);border-radius:6px"></select></div>
       </div>
       <div id="sessionBanner"></div>
+      <div id="inSeasonNote" class="dash-note"></div>
 
       <div class="card">
         <div class="card-title">Today's Readiness &mdash; CMJ + Wellness</div>
@@ -444,6 +464,14 @@ body.kiosk-locked .ed-pen{display:none}
               <button id="modeTest" class="on" onclick="setMode('test')">Testing Today</button>
               <button id="modeMed" onclick="setMode('medical')">Medical &mdash; Can't Jump</button>
             </div>
+
+            <section class="kx-sec" id="seasonSection" style="display:none">
+              <div class="kx-sec-h"><span class="kx-sig">Quick question</span><h3>Is your <span id="seasonSport"></span> season over?</h3></div>
+              <div class="kx-season">
+                <button type="button" data-v="false" onclick="setSeasonOver(false)"><b>No</b><span>Still playing &mdash; just lifting today</span></button>
+                <button type="button" data-v="true" onclick="setSeasonOver(true)"><b>Yes</b><span>I'm done &mdash; back on the lifting schedule</span></button>
+              </div>
+            </section>
 
             <section class="kx-sec" id="goalSection" style="display:none">
               <div class="kx-sec-h"><span class="kx-sig">One-time question</span><h3>Your Goal</h3><span class="kx-new">NEW</span></div>
@@ -616,6 +644,18 @@ body.kiosk-locked .ed-pen{display:none}
         <div class="card-title">Training Days</div>
         <div class="hint" style="margin:-8px 0 8px">Athletes who don't check in on a training day are marked absent. Other days never count against anyone.</div>
         <div id="sessionDaysAdmin"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">In Season &mdash; Athletes in Another Sport</div>
+        <div class="hint" style="margin:-8px 0 12px">Paste one athlete per line as <b>Last, First, Sport</b> (commas or straight from a spreadsheet). Codes like BSK, WR, SWM, BWL, CH, HKY work. Anything ending in -C (e.g., BSK-C) is skipped and stays in attendance. Preview shows any names that don't match before anything saves.</div>
+        <div class="row2">
+          <div class="form-group"><label>Lifting sport</label><select id="insBulkSport"></select></div>
+          <div class="form-group"><label>Dates</label><div class="ed-inline"><input type="date" id="insBulkFrom" class="in-sm ed-date" value="2026-11-09"> to <input type="date" id="insBulkUntil" class="in-sm ed-date" value="2027-03-20"></div></div>
+        </div>
+        <textarea id="insBulkText" placeholder="Reagan, Declan, BSK&#10;Adefila, Zeke, WR&#10;Locy, Dylan, SWM"></textarea>
+        <button class="btn" style="margin-top:10px" onclick="previewSeasonList()">Preview</button>
+        <div id="insBulkPreview"></div>
       </div>
 
       <div class="card">
@@ -851,10 +891,31 @@ function sessionsBetween(sportId, from, to){
   const out=[]; for(let d=from; d<=to; d=addDays(d,1)) if(sessionHeld(sportId,d)) out.push(d); return out;
 }
 const activeFrom = a => a.created_at ? fmtDate(new Date(a.created_at)) : '0000-00-00';
+
+/* ---------- IN SEASON (athlete playing another sport) ----------
+   Between in_season_from and in_season_until an athlete is never marked absent
+   and is left out of every attendance count. Check-ins still save as data. */
+const IN_SEASON_SPORTS = ['Basketball','Wrestling','Swimming','Bowling','Chess','Hockey','Baseball','Softball','Track','Soccer','Lacrosse','Tennis','Volleyball','Golf','Cross Country','Other'];
+const inSeason = (a, ds) => !!(a && a.in_season_sport && a.in_season_from && a.in_season_until && a.in_season_from<=ds && ds<=a.in_season_until);
+const inSeasonTag = a => `<span class="ins-tag">In season · ${esc(a.in_season_sport)}</span>`;
+function inSeasonGroups(list){
+  const g = {}; list.forEach(a=>{ (g[a.in_season_sport] ||= []).push(a); });
+  return Object.keys(g).sort().map(k=>({ sport:k, list:g[k].sort((x,y)=>x.last_name.localeCompare(y.last_name)) }));
+}
+function inSeasonListHTML(list, ds, opts={}){
+  if(!list.length) return '';
+  return inSeasonGroups(list).map(g=>`<div class="ins-group"><div class="ins-sport">${esc(g.sport)} <span class="muted small">(${g.list.length})</span></div><div class="rep-list">${
+    g.list.map(a=>{
+      const nm = opts.print ? fullName(a) : `<span class="clickable" onclick="openTrend('${a.id}')">${fullName(a)}</span> <button class="ed-pen" title="Edit" onclick="openEditor('${a.id}')">✎</button>`;
+      return `${nm} <span class="muted small">${teamName(a.team_id)}${rowOn(a.id,ds)?' · checked in':''}</span>`;
+    }).join(' &nbsp;·&nbsp; ')}</div></div>`).join('');
+}
+
 // Today only counts for athletes who already checked in; today's absences count once the day is over.
+// Days inside an athlete's in-season window are skipped entirely.
 function attendanceFor(a, from, to){
   const t = todayStr();
-  const held = sessionsBetween(a.sport_id, from, to).filter(d=>d>=activeFrom(a) && (d<t || rowOn(a.id,d)));
+  const held = sessionsBetween(a.sport_id, from, to).filter(d=>d>=activeFrom(a) && !inSeason(a,d) && (d<t || rowOn(a.id,d)));
   const att = held.filter(d=>rowOn(a.id,d)).length;
   return { att, held:held.length };
 }
@@ -985,7 +1046,7 @@ function fillSelect(el, items, selected){
 }
 
 function fillSportDropdowns(){
-  ['sportSelect','attSportSelect','reportSport','trendSport','tfSport','teamSportSelect','posSportSelect','goalSport','editSport']
+  ['sportSelect','attSportSelect','reportSport','trendSport','tfSport','teamSportSelect','posSportSelect','goalSport','editSport','insBulkSport']
     .forEach(id => fillSelect(document.getElementById(id), S.sports));
   fillSelect(document.getElementById('tfTeam'), S.teams.filter(t=>t.sport_id===document.getElementById('tfSport').value));
   const wrap = document.getElementById('sportButtons');
@@ -1029,13 +1090,15 @@ function readinessTiles(rows, roster, ds, sportId){
   const wv = rows.map(r=>r.w).filter(x=>x!=null);
   const pulse = avg(wv);
   const session = isSessionDay(sportId, ds);
-  const absent = session ? roster.filter(a=>!rowOn(a.id,ds)).length : 0;
+  const absent = session ? roster.filter(a=>!inSeason(a,ds) && !rowOn(a.id,ds)).length : 0;
+  const ins = roster.filter(a=>inSeason(a,ds)).length;
   return `<div class="tiles">
     <div class="tile t-ready"><div class="tl">Ready</div><div class="tv">${n('READY')}</div></div>
     <div class="tile t-monitor"><div class="tl">Monitor</div><div class="tv">${n('MONITOR')}</div></div>
     <div class="tile t-checkin"><div class="tl">Check In</div><div class="tv">${n('CHECK IN')}</div></div>
     <div class="tile t-medical"><div class="tl">Medical</div><div class="tv">${n('MEDICAL')}</div></div>
     <div class="tile t-absent"><div class="tl">Absent</div><div class="tv">${session?absent:'—'}</div></div>
+    ${ins?`<div class="tile t-inseason"><div class="tl">In Season</div><div class="tv">${ins}</div><div class="ts">other sport &middot; not counted</div></div>`:''}
     <div class="tile t-pulse chipbg-${wellBand(pulse).toLowerCase()}"><div class="tl">Wellness Pulse</div><div class="tv">${fmt1(pulse)}</div><div class="ts">${wv.length} survey${wv.length===1?'':'s'}</div></div>
   </div>`;
 }
@@ -1047,9 +1110,12 @@ window.loadDashboard = function(){
   const roster = S.athletes.filter(a=>a.sport_id===sportId);
   const todays = S.jumps.filter(j=>j.jump_date===d && roster.some(a=>a.id===j.athlete_id));
   const session = isSessionDay(sportId, d);
-  const present = todays.filter(j=>!j.is_medical).length;
-  const medical = todays.filter(j=>j.is_medical).length;
-  const absent = session ? Math.max(roster.length-(present+medical),0) : 0;
+  // attendance math uses only athletes not in another sport today
+  const counted = roster.filter(a=>!inSeason(a,d));
+  const ctodays = todays.filter(j=>counted.some(a=>a.id===j.athlete_id));
+  const present = ctodays.filter(j=>!j.is_medical).length;
+  const medical = ctodays.filter(j=>j.is_medical).length;
+  const absent = session ? Math.max(counted.length-(present+medical),0) : 0;
   const toReview = roster.filter(a=>a.weight_goal_set_by==='athlete').length;
   document.getElementById('sessionBanner').innerHTML = (session ? '' :
     `<div class="banner">No ${sportName(sportId)} session scheduled ${DAYS[dow(d)]}day (training days: ${sessionDays(sportId).join(', ')}). Check-ins still save, but nobody is marked absent today.</div>`)
@@ -1057,7 +1123,10 @@ window.loadDashboard = function(){
   document.getElementById('presentCount').textContent = present;
   document.getElementById('medicalCount').textContent = medical;
   document.getElementById('absentCount').textContent = session ? absent : '—';
-  document.getElementById('attendancePercent').textContent = !session ? '—' : roster.length ? Math.round((present+medical)/roster.length*100)+'%' : '0%';
+  document.getElementById('attendancePercent').textContent = !session ? '—' : counted.length ? Math.round((present+medical)/counted.length*100)+'%' : '0%';
+  const insCount = roster.length - counted.length;
+  const insEl = document.getElementById('inSeasonNote');
+  if(insEl) insEl.innerHTML = insCount ? `${insCount} athlete${insCount===1?'':'s'} in another sport today &mdash; not counted in attendance. <a href="#" onclick="switchTab(document.querySelector('[data-tab=attendance]'),'attendance');return false">See list</a>` : '';
 
   const rows = readinessRows(roster, d);
   document.getElementById('readyTiles').innerHTML = readinessTiles(rows, roster, d, sportId);
@@ -1076,7 +1145,7 @@ window.loadDashboard = function(){
   const ts = document.getElementById('teamSummaries');
   ts.innerHTML='';
   S.teams.filter(t=>t.sport_id===sportId).forEach(t=>{
-    const ath=roster.filter(a=>a.team_id===t.id);
+    const ath=roster.filter(a=>a.team_id===t.id && !inSeason(a,d));
     const tj=todays.filter(j=>!j.is_medical && j.cmj_inches!=null && ath.some(a=>a.id===j.athlete_id));
     const cm=tj.length?(tj.reduce((s,j)=>s+Number(j.cmj_inches),0)/tj.length).toFixed(1):'—';
     const wv=avg(todays.filter(j=>ath.some(a=>a.id===j.athlete_id)).map(wellAvg).filter(x=>x!=null));
@@ -1104,7 +1173,9 @@ window.loadAttendance = function(){
   else if(!session) wrap.insertAdjacentHTML('beforeend', `<div class="banner">No one in ${sportName(sportId)} checked in on this date, so it's treated as a cancelled session and nobody is marked absent.</div>`);
 
   teams.forEach(t=>{
-    const ath=S.athletes.filter(a=>a.team_id===t.id).filter(a=>activeFrom(a)<=d);
+    const all=S.athletes.filter(a=>a.team_id===t.id).filter(a=>activeFrom(a)<=d);
+    const ins=all.filter(a=>inSeason(a,d));
+    const ath=all.filter(a=>!inSeason(a,d));
     const tested=ath.filter(a=>{ const j=rowOn(a.id,d); return j && !j.is_medical; });
     const med=ath.filter(a=>rowOn(a.id,d)?.is_medical);
     const abs= session ? ath.filter(a=>!rowOn(a.id,d)) : [];
@@ -1120,6 +1191,7 @@ window.loadAttendance = function(){
       </div>
       ${tested.length?`<h4 class="h4 green">Present (${tested.length})</h4><table><tbody>${tested.map(line).join('')}</tbody></table>`:''}
       ${med.length?`<h4 class="h4 amber">Medical — present, limited (${med.length})</h4><table><tbody>${med.map(line).join('')}</tbody></table>`:''}
+      ${ins.length?`<h4 class="h4 ins">In Season &mdash; other sport, not counted (${ins.length})</h4>${inSeasonListHTML(ins,d)}`:''}
       ${abs.length?`<h4 class="h4 red">Absent (${abs.length})</h4><table><tbody>${abs.map(a=>
         `<tr><td><span class="clickable" onclick="openTrend('${a.id}')">${fullName(a)}</span> <button class="ed-pen" title="Add a missed check-in" onclick="openEditor('${a.id}')">✎</button></td><td>${posName(a.position_id)}</td></tr>`).join('')}</tbody></table>`:''}
     </div>`);
@@ -1306,7 +1378,8 @@ window.searchAthletes = function(){
   if(!res.length){ box.innerHTML='<div class="kx-none">No match. Use the register button below.</div>'; return; }
   box.innerHTML = res.map(a=>{
     const j = rowOn(a.id, todayStr());
-    const tag = !j ? '' : (j.bodyweight_lb==null ? '<span class="kx-tag">checked in · add weight</span>' : '<span class="kx-tag done">checked in ✓</span>');
+    const tag = (!j ? '' : (j.bodyweight_lb==null ? '<span class="kx-tag">checked in · add weight</span>' : '<span class="kx-tag done">checked in ✓</span>'))
+              + (inSeason(a, todayStr()) ? ` <span class="kx-tag ins">${esc(a.in_season_sport)}</span>` : '');
     return `<div class="kx-result" onclick="pickAthlete('${a.id}')">
       <div class="kx-rname">${fullName(a)} ${tag}</div>
       <div class="kx-rinfo">${teamName(a.team_id)} • ${posName(a.position_id)} • Class of ${esc(a.grad_year||'—')}</div>
@@ -1360,6 +1433,12 @@ window.pickAthlete = function(id){
   document.getElementById('kxErr').textContent='';
   setMode(j && j.is_medical ? 'medical' : 'test');
   renderWellRows();
+  // in another sport today -> ask once whether that season is over
+  S.kx.seasonOver = null;
+  const ins = inSeason(S.kioskAthlete, todayStr());
+  document.getElementById('seasonSection').style.display = ins ? '' : 'none';
+  if(ins) document.getElementById('seasonSport').textContent = S.kioskAthlete.in_season_sport;
+  setSeasonOver(null);
   // athletes who have never answered the goal question get it once, here
   S.kx.goal = null;
   const askGoal = !S.kioskAthlete.weight_goal_set_by;
@@ -1370,6 +1449,10 @@ window.pickAthlete = function(id){
   window.scrollTo({top:0,behavior:'smooth'});
 };
 
+window.setSeasonOver = function(v){
+  S.kx.seasonOver = v;
+  document.querySelectorAll('.kx-season button').forEach(b=>b.classList.toggle('on', b.dataset.v===String(v)));
+};
 window.setGoalChoice = function(g){
   S.kx.goal = g;
   document.querySelectorAll('.kx-goal button').forEach(b=>b.classList.toggle('on', b.dataset.goal===g));
@@ -1386,6 +1469,8 @@ function readGoal(goalOn, targetEl){
 window.submitCheckin = async function(){
   const err = document.getElementById('kxErr');
   err.textContent='';
+  const askSeason = document.getElementById('seasonSection').style.display!=='none';
+  if(askSeason && S.kx.seasonOver===null){ err.textContent = `Answer the first question: is your ${S.kioskAthlete.in_season_sport} season over?`; return; }
   const g = readGoal(document.getElementById('goalSection').style.display!=='none', document.getElementById('goalTarget'));
   if(g.err){ err.textContent = g.err; return; }
   const missing = WELL_Q.filter(q=>S.kx.ans[q.key]==null);
@@ -1415,6 +1500,14 @@ window.submitCheckin = async function(){
   };
   WELL_Q.forEach(q=>row[q.key]=S.kx.ans[q.key]);
   const btn = document.getElementById('kxSubmit'); btn.disabled = true;
+  if(askSeason && S.kx.seasonOver===true){
+    // season ends yesterday; from today on they count like everyone else
+    const upd = { in_season_until: addDays(today, -1) };
+    const r = await sb.from('cmj_athletes').update(upd).eq('id', id);
+    if(r.error){ btn.disabled=false; err.textContent = 'Could not save: '+r.error.message+schemaHint(r.error.message); return; }
+    Object.assign(S.kioskAthlete, upd);
+    document.getElementById('seasonSection').style.display='none';
+  }
   if(g.goal){
     const r = await sb.from('cmj_athletes').update(g.goal).eq('id', id);
     if(r.error){ btn.disabled=false; err.textContent = 'Could not save your goal: '+r.error.message+schemaHint(r.error.message); return; }
@@ -1452,8 +1545,11 @@ function showConfirm(){
     cmjTile = `<div class="kx-tile st-${c.st.toLowerCase()}"><div class="kx-tl">CMJ</div><div class="kx-tv">${c.v}"</div>
       <div class="kx-tw">${c.st==='NEUTRAL'?'LOGGED':c.st}${c.pct!=null?` · ${c.pct>0?'+':''}${c.pct.toFixed(1)}%`:''}</div><div class="kx-tm">${msg}</div></div>`;
   }
+  const back = a.in_season_until===addDays(d,-1) && a.in_season_sport;
   box.innerHTML = `<div class="kx-eyebrow">Checked In · ${new Date().toLocaleDateString('en-US',{weekday:'long'})}</div>
     <div class="kx-name">${fullName(a)}</div>
+    ${back?`<div class="kx-sub"><b>Welcome back.</b> You're on the lifting schedule again starting today.</div>`:inSeason(a,d)?`<div class="kx-sub">Logged. You're still listed in season for ${esc(a.in_season_sport)}, so today doesn't affect attendance.</div>`:''}`
+    + `
     <div class="kx-confirm">
       <div class="kx-tile band-${b.toLowerCase()}"><div class="kx-tl">Wellness</div><div class="kx-tv">${fmt1(x)}</div><div class="kx-tw">${b}</div><div class="kx-tm">${wMsg}</div>
         ${low.length?`<div class="kx-tm low">Low: ${low.map(q=>`${q.label} (${j[q.key]})`).join(', ')}. A coach may check in with you.</div>`:''}</div>
@@ -1661,7 +1757,8 @@ function buildDaily(){
   const rows=readinessRows(roster,d);
   const top=rows.filter(r=>r.c.v!=null).sort((a,b)=>b.c.v-a.c.v).slice(0,5);
   const session=isSessionDay(sportId,d);
-  const absent=session?roster.filter(a=>!rowOn(a.id,d)):[];
+  const absent=session?roster.filter(a=>!inSeason(a,d) && !rowOn(a.id,d)):[];
+  const insList=roster.filter(a=>inSeason(a,d));
   let html=`<div class="report">${repHead('Daily Readiness Report', `${sportName(sportId)} — ${longDate(d)}`)}`;
   html+=readinessTiles(rows, roster, d, sportId);
   const attention = rows.filter(r=>r.r==='CHECK IN'||r.r==='MONITOR');
@@ -1670,6 +1767,7 @@ function buildDaily(){
   html+= top.length?`<table><thead><tr><th>#</th><th>Name</th><th>Team</th><th>Position</th><th>CMJ</th></tr></thead><tbody>${
     top.map((r,i)=>`<tr><td>${i+1}</td><td>${fullName(r.a)}</td><td>${teamName(r.a.team_id)}</td><td>${posName(r.a.position_id)}</td><td>${r.c.v}"</td></tr>`).join('')}</tbody></table>`:'<div class="empty">No jumps recorded.</div>';
   if(absent.length) html+=`<h3 class="rep-h3">Absent (${absent.length})</h3><div class="rep-list">${absent.sort((a,b)=>a.last_name.localeCompare(b.last_name)).map(a=>`${fullName(a)} <span class="muted">${teamName(a.team_id)}</span>`).join(' · ')}</div>`;
+  if(insList.length) html+=`<h3 class="rep-h3">In Season &mdash; Other Sport (${insList.length}) <span class="muted small">· not counted in attendance</span></h3>${inSeasonListHTML(insList,d,{print:true})}`;
   html+=`<h3 class="rep-h3">All Check-Ins (${rows.length})</h3>${readinessTable(rows,{print:true})}${legendHTML}</div>`;
   document.getElementById('reportOut').innerHTML=html;
 }
@@ -1691,7 +1789,10 @@ function buildWeekly(){
   const pick=document.getElementById('reportDate').value||todayStr();
   const ws=weekStartOf(pick), we=addDays(ws,6), upto = we<todayStr()?we:todayStr();
   const pws=addDays(ws,-7), pwe=addDays(ws,-1);
-  const roster=S.athletes.filter(a=>a.sport_id===sportId && activeFrom(a)<=we);
+  const everyone=S.athletes.filter(a=>a.sport_id===sportId && activeFrom(a)<=we);
+  // still in another sport at the end of the week -> listed separately, not graded
+  const insWeek=everyone.filter(a=>inSeason(a,upto));
+  const roster=everyone.filter(a=>!inSeason(a,upto));
   const held=sessionsBetween(sportId, ws, upto);
 
   const data = roster.map(a=>{
@@ -1733,6 +1834,7 @@ function buildWeekly(){
     <div class="tile t-pulse chipbg-${wellBand(pulse).toLowerCase()}"><div class="tl">Wellness Pulse</div><div class="tv">${fmt1(pulse)}</div><div class="ts">${pulseDelta==null?'no prior week':`${pulseDelta>=0?'▲':'▼'} ${Math.abs(pulseDelta).toFixed(1)} vs last week`}</div></div>
     <div class="tile"><div class="tl">CMJ Trend</div><div class="tv tv-sm"><span class="g">▲${cnt('Improving')}</span> <span class="n">●${cnt('Steady')}</span> <span class="r">▼${cnt('Slipping')}</span></div><div class="ts">improving · steady · slipping${cnt('Building')?` · ${cnt('Building')} building`:''}</div></div>
     <div class="tile"><div class="tl">Bodyweight</div><div class="tv tv-sm"><span class="g">✓${onTrack}</span> <span class="r">✕${offTrack}</span></div><div class="ts">5+ lb toward goal · 5+ lb wrong way</div></div>
+    ${insWeek.length?`<div class="tile t-inseason"><div class="tl">In Season</div><div class="tv">${insWeek.length}</div><div class="ts">other sport &middot; not counted</div></div>`:''}
   </div>`;
 
   const attn = data.filter(x=>x.reasons.length).sort((x,y)=>y.reasons.length-x.reasons.length);
@@ -1744,7 +1846,7 @@ function buildWeekly(){
   const trendCell = c => c.word==='Building' ? '<span class="muted">building</span>'
     : `<span class="tr-${c.word.toLowerCase()}">${c.word==='Improving'?'▲':c.word==='Slipping'?'▼':'●'} ${c.word}</span> <span class="muted small">${c.pct>0?'+':''}${c.pct.toFixed(1)}%</span>`;
   const wellCell = (w,pw) => `${wellChip(w)}${w!=null&&pw!=null?` <span class="muted small">${w-pw>=0.05?'▲':w-pw<=-0.05?'▼':'●'} vs last wk</span>`:''}`;
-  const attCell = t => !t.held ? '—' : `<span class="${t.att/t.held<2/3?'r':t.att===t.held?'g':''}"><b>${t.att}/${t.held}</b></span>`;
+  const attCell = t => !t.held ? '<span class="muted">—</span>' : `<span class="${t.att/t.held<2/3?'r':t.att===t.held?'g':''}"><b>${t.att}/${t.held}</b></span>`;
   const goalNote = x => { if(x.wt.goal==='maintain' || x.a.weight_target_lb==null || x.wt.cur==null) return '';
     const left = x.wt.goal==='lose' ? x.wt.cur-Number(x.a.weight_target_lb) : Number(x.a.weight_target_lb)-x.wt.cur;
     return left<=0 ? ' <span class="g small"><b>at goal ✓</b></span>' : ` <span class="muted small">${left.toFixed(1)} to goal</span>`; };
@@ -1758,7 +1860,8 @@ function buildWeekly(){
       td.map(x=>`<tr><td>${fullName(x.a)}</td><td>${posName(x.a.position_id)}</td><td>${attCell(x.att)}</td><td>${trendCell(x.cmj)}</td><td>${wellCell(x.w,x.pw)}</td><td>${weightCell(x.wt)}${goalNote(x)}</td><td>${x.r==='—'?'<span class="muted">—</span>':readyBadge(x.r)}</td></tr>`).join('')
     }</tbody></table></div>`;
   });
-  html+=`${legendHTML}<div class="rep-key"><b>Weekly CMJ trend:</b> this week's average vs the 21 days before it — ▲ Improving +3% or more, ● Steady, ▼ Slipping −3% or more (needs 2 jumps this week). <b>Attendance:</b> sessions attended of sessions held; red under 2 of 3. Today's absences count once the day is over; a training day with zero check-ins is treated as cancelled.</div></div>`;
+  if(insWeek.length) html+=`<h3 class="rep-h3">In Season &mdash; Other Sport (${insWeek.length}) <span class="muted small">· not counted in attendance or flags</span></h3>${inSeasonListHTML(insWeek,upto,{print:true})}`;
+  html+=`${legendHTML}<div class="rep-key"><b>Weekly CMJ trend:</b> this week's average vs the 21 days before it — ▲ Improving +3% or more, ● Steady, ▼ Slipping −3% or more (needs 2 jumps this week). <b>Attendance:</b> sessions attended of sessions held; red under 2 of 3. Days an athlete was in another sport don't count either way. Today's absences count once the day is over; a training day with zero check-ins is treated as cancelled.</div></div>`;
   document.getElementById('reportOut').innerHTML=html;
 }
 
@@ -1850,6 +1953,19 @@ window.openEditor = function(id){
     </div>
     <button class="btn btn-green" onclick="saveAthlete()">Save profile</button>
 
+    <div class="ins-box">
+      <div class="ins-head"><b>In Season &mdash; another sport</b> ${inSeason(a,todayStr())?inSeasonTag(a):a.in_season_sport?`<span class="muted small">last: ${esc(a.in_season_sport)}, ended ${shortDate(a.in_season_until)}</span>`:'<span class="muted small">not set</span>'}</div>
+      <div class="muted small" style="margin:2px 0 10px">Between these dates the athlete is never marked absent and isn't counted in attendance. Their check-ins still save.</div>
+      <div class="ed-inline">
+        <select id="ins-sport"><option value="">Sport&hellip;</option>${IN_SEASON_SPORTS.map(x=>`<option ${a.in_season_sport===x?'selected':''}>${x}</option>`).join('')}</select>
+        <label class="small muted">From <input type="date" id="ins-from" class="in-sm ed-date" value="${a.in_season_from??DEFAULT_SEASON.from}"></label>
+        <label class="small muted">Until <input type="date" id="ins-until" class="in-sm ed-date" value="${a.in_season_until??DEFAULT_SEASON.until}"></label>
+        <button class="btn btn-sm" onclick="saveInSeason()">Save</button>
+        ${inSeason(a,todayStr())?`<button class="btn btn-sm btn-amber" onclick="endInSeason()">Season over &mdash; back today</button>`:''}
+        ${a.in_season_sport?`<button class="btn btn-sm btn-del" onclick="clearInSeason()">Clear</button>`:''}
+      </div>
+    </div>
+
     <div class="ed-danger">
       <div><b>Duplicate registration?</b> Move all of this athlete's check-ins into the correct record, then remove this one.</div>
       <div class="ed-inline"><select id="ef-merge"><option value="">Merge into…</option>${others.map(o=>`<option value="${o.id}">${esc(o.last_name+', '+o.first_name)} (${S.teams.find(t=>t.id===o.team_id)?.name||'—'})</option>`).join('')}</select>
@@ -1865,6 +1981,72 @@ window.openEditor = function(id){
     <tbody>${rowHTML({}, 'new', true)}${rows.map((j,i)=>rowHTML(j,'r'+i,false)).join('')}</tbody></table></div>
     ${rows.length?'':'<div class="empty">No check-ins yet.</div>'}
   </div>`;
+};
+
+const DEFAULT_SEASON = { from:'2026-11-09', until:'2027-03-20' };   // winter 2026-27; change for spring
+
+async function updateAthleteSeason(upd, msg){
+  const { error } = await sb.from('cmj_athletes').update(upd).eq('id', S.editId);
+  if(error){ editMsg('Could not save: '+esc(error.message)+schemaHint(error.message)); return; }
+  await reloadAndReopen(S.editId, msg);
+}
+window.saveInSeason = function(){
+  const sport = document.getElementById('ins-sport').value;
+  const from = document.getElementById('ins-from').value, until = document.getElementById('ins-until').value;
+  if(!sport){ editMsg('Pick the sport.'); return; }
+  if(!from || !until || until<from){ editMsg('Check the dates: "Until" has to be on or after "From".'); return; }
+  updateAthleteSeason({ in_season_sport:sport, in_season_from:from, in_season_until:until }, `Saved: in season for ${sport} through ${shortDate(until)}.`);
+};
+window.endInSeason = function(){
+  updateAthleteSeason({ in_season_until: addDays(todayStr(), -1) }, 'Season ended. Counted in attendance starting today.');
+};
+window.clearInSeason = function(){
+  if(!confirm('Remove the In Season setting completely? Past days will count toward attendance again.')) return;
+  updateAthleteSeason({ in_season_sport:null, in_season_from:null, in_season_until:null }, 'In Season setting removed.');
+};
+
+/* ---------- ADMIN: bulk In Season from a pasted list ---------- */
+// Accepts one athlete per line: Last, First, Sport  (commas or tabs — paste straight from a spreadsheet)
+const normName = x => String(x||'').toLowerCase().replace(/[^a-z]/g,'');
+const SPORT_CODES = { BSK:'Basketball', WR:'Wrestling', WRS:'Wrestling', SWM:'Swimming', BWL:'Bowling', CH:'Chess', HKY:'Hockey', BSB:'Baseball', SB:'Softball', TRK:'Track', SOC:'Soccer', LAX:'Lacrosse', TEN:'Tennis', VB:'Volleyball', GLF:'Golf', XC:'Cross Country' };
+function parseSeasonList(text, sportId){
+  const pool = S.athletes.filter(a=>a.sport_id===sportId);
+  const out = { match:[], miss:[], skip:[] };
+  text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach(line=>{
+    const parts = line.split(/\t|,/).map(x=>x.trim()).filter(Boolean);
+    if(parts.length<3){ out.miss.push({ line, why:'need Last, First, Sport' }); return; }
+    const [last, first] = parts, raw = parts[parts.length-1];
+    const code = raw.toUpperCase();
+    if(code.endsWith('-C')){ out.skip.push(line); return; }          // e.g. BSK-C stays in attendance
+    const sport = SPORT_CODES[code] || IN_SEASON_SPORTS.find(x=>x.toLowerCase()===raw.toLowerCase()) || raw;
+    const hits = pool.filter(a=>normName(a.last_name)===normName(last) && normName(a.first_name)===normName(first));
+    if(hits.length===1) out.match.push({ a:hits[0], sport });
+    else out.miss.push({ line, why: hits.length ? `${hits.length} athletes share this name` : 'not found on the dashboard' });
+  });
+  return out;
+}
+window.previewSeasonList = function(){
+  const sportId = document.getElementById('insBulkSport').value;
+  const r = parseSeasonList(document.getElementById('insBulkText').value, sportId);
+  S.insBulk = r;
+  const el = document.getElementById('insBulkPreview');
+  el.innerHTML = `<div class="ins-sum"><b>${r.match.length}</b> matched &nbsp;·&nbsp; <b class="${r.miss.length?'r':''}">${r.miss.length}</b> not matched${r.skip.length?` &nbsp;·&nbsp; ${r.skip.length} skipped (-C, stays in attendance)`:''}</div>`
+    + (r.miss.length?`<div class="banner">Not matched — fix the spelling here or register them first, then preview again:<br>${r.miss.map(m=>`<b>${esc(m.line)}</b> <span class="small">(${m.why})</span>`).join('<br>')}</div>`:'')
+    + (r.match.length?`<div class="rep-list small">${r.match.map(m=>`${fullName(m.a)} &rarr; ${esc(m.sport)}`).join(' &nbsp;·&nbsp; ')}</div>
+       <button class="btn btn-green" style="margin-top:10px" onclick="applySeasonList()">Set ${r.match.length} athletes In Season</button>`:'');
+};
+window.applySeasonList = async function(){
+  const r = S.insBulk; if(!r || !r.match.length) return;
+  const from = document.getElementById('insBulkFrom').value, until = document.getElementById('insBulkUntil').value;
+  if(!from || !until || until<from){ alert('Check the dates: "Until" has to be on or after "From".'); return; }
+  if(!confirm(`Set ${r.match.length} athletes In Season from ${shortDate(from)} to ${shortDate(until)}?`)) return;
+  let ok=0, fail=[];
+  for(const m of r.match){
+    const { error } = await sb.from('cmj_athletes').update({ in_season_sport:m.sport, in_season_from:from, in_season_until:until }).eq('id', m.a.id);
+    error ? fail.push(`${m.a.first_name} ${m.a.last_name}: ${error.message}`) : ok++;
+  }
+  await loadAll();
+  document.getElementById('insBulkPreview').innerHTML = `<div class="ed-msg ${fail.length?'err':'ok'}">${ok} set In Season.${fail.length?'<br>Failed: '+fail.map(esc).join('<br>')+schemaHint(fail.join(' ')):''}</div>`;
 };
 
 window.editSportChanged = function(){
