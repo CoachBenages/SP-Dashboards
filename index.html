@@ -37,6 +37,11 @@ nav{display:flex;gap:6px;flex-wrap:wrap}
 .kioskbtn{margin-left:auto;background:#fff;color:var(--navy);border:0;font:inherit;font-weight:900;font-size:14px;padding:11px 20px;border-radius:7px;cursor:pointer;letter-spacing:.03em}
 .kioskbtn:hover{background:var(--orange2);color:#fff}
 .synced{font-size:11.5px;color:#7A93AC;letter-spacing:.03em}
+.rolebadge{font-size:11px;font-weight:900;letter-spacing:.1em;padding:5px 10px;border-radius:6px;white-space:nowrap}
+.rolebadge.admin{background:var(--orange);color:#fff}
+.rolebadge.viewer{background:#fff;color:var(--navy)}
+.rolebadge.unknown{background:#0B3A63;color:#B7C7D8;border:1px solid #1B4E7A}
+.viewnote{background:#EEF2F6;border:1px solid #CBD5E1;border-left:5px solid var(--navy);border-radius:10px;padding:14px 18px;font-size:13.5px;line-height:1.55}
 @media (max-width:820px){
   .hrow1{flex-wrap:wrap;gap:10px}
   .hright{width:100%;margin-left:0;justify-content:flex-start}
@@ -208,7 +213,10 @@ input:focus,select:focus{outline:2px solid var(--orange);border-color:var(--oran
    FALLBACK_CODE is only used if Supabase isn't configured below.
    --------------------------------------------------------------- */
 const ACCESS = { FALLBACK_CODE: "Huskies2026", HOURS: 12 };
-const BUILD = "v32";   // shown in the header so you can confirm which version loaded
+const BUILD = "v33";   // shown in the header so you can confirm which version loaded
+/* v33: ADMIN vs VIEWER. The database is the real lock (only cmj_admins can change/delete
+   test results, delete athletes, or edit Setup). This file just hides the buttons viewers
+   can't use and shows who is signed in as what. Add admins in Supabase: cmj_admins table. */
 
 const CONFIG = { SUPABASE_URL: "https://qyhlsoidbyiwlatpoewl.supabase.co", SUPABASE_ANON_KEY: "sb_publishable_cZE5LZny7o9pQKpf48J2cA_Xp1vGbTn" };
 
@@ -272,8 +280,25 @@ const S = {
   roster:{q:"",period:"All",sport:"All",gender:"All",sort:"name",confirm:"All",tested:"All"},
   bulk:{from:"All",to:"",picked:[]},
   cmp:null,          /* v28: compare-two-ranges filters (set on first visit) */
-  bwCol:true        /* v28: false until the tests.bw column exists in Supabase */
+  bwCol:true,       /* v28: false until the tests.bw column exists in Supabase */
+  role:null         /* v33: "admin" | "viewer" | null (not checked yet / check failed) */
 };
+/* v33: admin-only controls show for admins, and also if the role check failed
+   (the database still blocks anything a viewer isn't allowed to do). */
+const isAdmin = () => S.role !== "viewer";
+function needAdmin(){
+  if(isAdmin()) return false;
+  say("Only an admin can do that. Your login has viewer access — you can run the kiosk, add athletes and add test results.\n\nAsk Coach Benages if something needs to be changed or deleted.","Admin only");
+  return true;
+}
+async function loadRole(){
+  if(!useSupa){ S.role="admin"; return; }
+  try{
+    const { data, error } = await supa.rpc("is_cmj_admin");
+    S.role = error ? null : (data===true ? "admin" : "viewer");
+    if(error) console.warn("role check failed", error);
+  }catch(e){ S.role=null; console.warn("role check failed", e); }
+}
 /* Stages where a re-render would wipe what someone is typing. */
 const FORM_STAGES = ["new","edit","test","confirm","pickperiod","created"];
 const inForm = () => (S.view==="kiosk" && FORM_STAGES.includes(S.kiosk.stage)) || S.editingProfile
@@ -679,6 +704,12 @@ function render(){
     setupHTML())+"</main>";
   mountCharts(); updateSyncLabel();
 }
+function roleBadgeHTML(){
+  if(!useSupa) return "";
+  if(S.role==="admin")  return `<span class="rolebadge admin" title="Full access">ADMIN</span>`;
+  if(S.role==="viewer") return `<span class="rolebadge viewer" title="Kiosk, add athletes, add test results. Changes and deletes are admin-only.">VIEWER</span>`;
+  return `<span class="rolebadge unknown" title="Couldn't check access level — reload the page">ROLE ?</span>`;
+}
 function headerHTML(){
   const tab=(id,l)=>`<button class="tab ${S.view===id?'on':''}" onclick="A.go('${id}')">${l}</button>`;
   return `<header class="app print-hide">
@@ -691,6 +722,7 @@ function headerHTML(){
       <div class="hright">
         <span class="synced" id="synclabel"></span>
         <span class="hemail">${esc(S.auth?S.auth.email:"")}</span>
+        ${roleBadgeHTML()}
         <button class="hsignout" onclick="A.signOut()">SIGN OUT</button>
       </div>
     </div>
@@ -1022,7 +1054,7 @@ function rosterHTML(){
     <td class="mid">${esc(a.grad_year||"")}</td>
     <td style="font-size:13px">${ld?dateSpan(ld):'<span class="dim">never</span>'}</td>
     <td class="${n?"":"dim"}">${n}</td>
-    <td><button class="btn-del" onclick="A.delAthlete('${a.id}')">delete</button></td></tr>`;}).join("");
+    <td>${isAdmin()?`<button class="btn-del" onclick="A.delAthlete('${a.id}')">delete</button>`:""}</td></tr>`;}).join("");
   const testedOpt=v=>`<option value="${v}" ${S.roster.tested===v?"selected":""}>${v==="All"?"All":v==="Yes"?(win?"Tested in range":"Has tests on file"):(win?"Not tested in range":"Never tested")}</option>`;
   return `<div class="stack">
     <div class="card filters">
@@ -1286,7 +1318,7 @@ function reportHTML(athleteView){
     const hx=S.exercises.find(e=>e.id===S.histEx)||{unit:""};
     return `<li style="padding:8px 0;border-top:1px solid #F1F2F4;display:flex;justify-content:space-between;align-items:center">
       <span>${fmtDate(t.date,true)} — <b>${vU(hx,t.value)}</b>${repNote(t)?` <span class="mid">(${repNote(t)} → est.)</span>`:""}</span>
-      <button class="btn-del" onclick="A.delTest('${t.id}')">delete entry</button></li>`;}).join("");
+      ${isAdmin()?`<button class="btn-del" onclick="A.delTest('${t.id}')">delete entry</button>`:""}</li>`;}).join("");
 
   const groups=[...listOf(a.periods),...listOf(a.sports)];
   return `<div class="stack">
@@ -1329,7 +1361,7 @@ function reportHTML(athleteView){
       </div></div>
     <div class="card print-hide" style="padding:18px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-        <h3 class="section-t" style="margin:0">EDIT / DELETE ENTRIES</h3>
+        <h3 class="section-t" style="margin:0">${isAdmin()?"EDIT / DELETE ENTRIES":"TEST ENTRIES"}</h3>
         <select style="width:auto" onchange="A.setHistEx(this.value)">${S.exercises.map(e=>`<option value="${e.id}" ${S.histEx===e.id?"selected":""}>${esc(e.name)}</option>`).join("")}</select></div>
       <ul style="list-style:none;padding:0;margin:12px 0 0;font-size:13.5px">${hist||'<li class="dim">Nothing logged for this exercise.</li>'}</ul></div>`}
   </div>`;
@@ -1397,7 +1429,35 @@ function bulkHTML(){
     </div>
     <div class="picklist">${rows}</div></div>`;
 }
+/* v33: what a viewer sees on Setup — read-only standards, no editing */
+function viewerSetupHTML(){
+  const rows=S.exercises.map(ex=>`<tr><td class="b">${esc(ex.name)}</td><td class="mid">${esc(unitLbl(ex))}</td>
+    <td>${stdTxt(ex,ex.kpi_m)}</td><td>${stdTxt(ex,ex.kpi_f)}</td><td class="mid">${ex.reps_ok?"yes":"no"}</td></tr>`).join("");
+  return `<div class="stack">
+    <div class="viewnote"><b>Viewer access.</b> You can run the kiosk, add and update athlete profiles, and add test results. Changing standards, lists, the semester, or deleting anything is admin-only — ask Coach Benages.</div>
+    <div class="card"><div class="cardhead">EXERCISES &amp; KPI STANDARDS <span class="sub">read-only</span></div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Exercise</th><th>Unit</th><th>Male line</th><th>Female line</th><th>Reps?</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="card" style="padding:18px">
+      <h3 class="section-t">CURRENT SEMESTER</h3>
+      <p class="note" style="margin:0">${esc(S.term)}</p></div>
+    <div class="card" style="padding:18px">
+      <h3 class="section-t">CHECK DATABASE PERMISSIONS</h3>
+      <p class="note" style="margin:0 0 12px">Runs a harmless read/write test on a temporary record ("Diag Test") and removes it. Nothing real is touched.</p>
+      <button class="btn btn-navy" onclick="A.runDiagnostics()">RUN CHECK</button>
+      ${S.diag?`<pre style="margin-top:14px;background:#0B2035;color:#E5E7EB;padding:14px;border-radius:10px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-x:auto">${esc(S.diag)}</pre>`:""}
+    </div>
+    <div class="card" style="padding:18px">
+      <h3 class="section-t">DOWNLOAD DATA</h3>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-navy" onclick="A.exportAll()">DOWNLOAD BACKUP (${S.athletes.length} athletes · ${S.tests.length} tests)</button>
+        <button class="btn btn-ghost" onclick="A.exportCSV('athletes')">Athletes CSV</button>
+        <button class="btn btn-ghost" onclick="A.exportCSV('tests')">Tests CSV</button>
+      </div>
+      ${S.listMsg?`<div style="margin-top:10px;font-size:12.5px;font-weight:700;color:var(--green)">${esc(S.listMsg)}</div>`:""}
+    </div></div>`;
+}
 function setupHTML(){
+  if(!isAdmin()) return viewerSetupHTML();
   const unitOpts=u=>["lb","kg","in","ft-in","cm","sec","W"].map(x=>`<option value="${x}" ${u===x?"selected":""}>${x==="ft-in"?"ft + in":x}</option>`).join("");
   const ftHint=(ex,k)=>isFtIn(ex)&&k!=null?`<span class="tiny">= ${fmtFtIn(k)}</span>`:"";
   const rows=S.exercises.map((ex,i)=>`<tr>
@@ -1790,6 +1850,7 @@ const A={
     catch(e){ console.error(e); say("Couldn't build the PDF: "+(e.message||e)); }
   },
   async setStale(n){
+    if(needAdmin()) return;
     if(S.staleDays===n) return;
     const prev=S.staleDays; S.staleDays=n; render();
     try{ await DB.saveList("stale_days",n); }
@@ -1876,6 +1937,7 @@ const A={
     } else window.location.href=url;
   },
   async delAthlete(id){
+    if(needAdmin()) return;
     const a=S.athletes.find(x=>x.id===id);
     const n=S.tests.filter(t=>t.athlete_id===id).length;
     if(!await ask(`Delete ${a.first_name} ${a.last_name} and all ${n} of their test entries?\n\nThis cannot be undone.`,{title:"Delete athlete",ok:"Delete",danger:true}))return;
@@ -1888,6 +1950,7 @@ const A={
     }
   },
   async delTest(id){
+    if(needAdmin()) return;
     if(!await ask("Delete this test entry? This cannot be undone.",{title:"Delete entry",ok:"Delete",danger:true}))return;
     try{ await DB.deleteTest(id); S.tests=S.tests.filter(t=>t.id!==id); render(); }
     catch(e){ say("Could not delete that entry.\n\n"+(e.message||e)); }
@@ -2027,17 +2090,20 @@ const A={
   },
   /* setup */
   async updEx(i,k,v){
+    if(needAdmin()) return;
     const ex={...S.exercises[i]};
     ex[k]=(k==="kpi_m"||k==="kpi_f")?(v===""?null:+v):v;
     S.exercises[i]=ex; render();
     try{await DB.upsertExercise(ex);}catch(e){dbFail(e);}
   },
   async delEx(id){
+    if(needAdmin()) return;
     const ex=S.exercises.find(e=>e.id===id);
     if(!await ask(`Remove ${ex.name}? Past entries stay in the database but stop displaying.`,{title:"Remove exercise",ok:"Remove",danger:true}))return;
     try{ await DB.deleteExercise(id); S.exercises=S.exercises.filter(e=>e.id!==id); render(); }catch(e){dbFail(e);}
   },
   async addEx(){
+    if(needAdmin()) return;
     const g=id=>document.getElementById(id).value;
     const name=g("nx-name").trim(); if(!name){say("Give the exercise a name.");return;}
     const ex={id:uid(),name,unit:g("nx-unit"),kpi_type:g("nx-type"),
@@ -2047,6 +2113,7 @@ const A={
     try{await DB.upsertExercise(ex);}catch(e){dbFail(e);}
   },
   async setTerm(){
+    if(needAdmin()) return;
     const v=document.getElementById("term-in").value.trim();
     if(!v){say("Give the semester a label, e.g. 2026-27 S2.");return;}
     if(v===S.term){say("That's already the current semester.");return;}
@@ -2117,6 +2184,7 @@ const A={
     }
   },
   async importBackup(){
+    if(needAdmin()) return;
     const el=document.getElementById("restore-file");
     const file=el&&el.files&&el.files[0];
     if(!file){ S.restoreMsg="Choose a backup file first."; S.restoreErr=true; render(); return; }
@@ -2200,6 +2268,7 @@ const A={
     S.bulk.picked = on? pool.map(a=>a.id) : []; render();
   },
   async bulkMove(){
+    if(needAdmin()) return;
     const to=document.getElementById("bulk-to").value;
     if(!S.bulk.picked.length){say("Check at least one athlete first.");return;}
     const label = to===UNASSIGNED? "Unassigned (no class period)" : to;
@@ -2214,6 +2283,7 @@ const A={
     try{ await DB.upsertAthletes(changed); }catch(e){ dbFail(e); }
   },
   async renameListItem(kind,oldVal){
+    if(needAdmin()) return;
     const nv=(prompt(`Rename "${oldVal}" to:`, oldVal)||"").trim();
     if(!nv||nv===oldVal)return;
     const arr=kind==="period"?S.periods:kind==="sport"?S.sports:S.gradYears;
@@ -2243,6 +2313,7 @@ const A={
     }catch(e){ dbFail(e); }
   },
   async addListItem(kind){
+    if(needAdmin()) return;
     const el=document.getElementById("new-"+kind); const v=el.value.trim(); if(!v)return;
     const arr=kind==="period"?S.periods:kind==="sport"?S.sports:S.gradYears;
     if(arr.some(x=>x.toLowerCase()===v.toLowerCase())){say(`"${v}" is already on the list.`);return;}
@@ -2256,6 +2327,7 @@ const A={
     }
   },
   async removeListItem(kind,val){
+    if(needAdmin()) return;
     const arr=kind==="period"?S.periods:kind==="sport"?S.sports:S.gradYears;
     const used=S.athletes.filter(a=>kind==="grad"?String(a.grad_year)===String(val):listOf(kind==="period"?a.periods:a.sports).includes(val)).length;
     if(!await ask(`Remove "${val}" from the ${kind} list?${used?`\n\n${used} athlete(s) are currently tagged with it — they keep the tag until you edit their profiles.`:""}`,{title:"Remove from list",ok:"Remove",danger:true}))return;
@@ -2812,7 +2884,8 @@ function testReportHTML(){
       <label class="f"><span class="lab">From</span><input type="date" value="${esc(T.from)}" onchange="A.trDates('from',this.value)"></label>
       <label class="f"><span class="lab">To</span><input type="date" value="${esc(T.to)}" onchange="A.trDates('to',this.value)"></label>
       <label class="f grow"><span class="lab">Test name</span><input id="tr-name" value="${esc(ev?ev.name:"Test "+(evs.length+1))}" placeholder="Test 2"></label>
-      ${ev?`<button class="btn btn-navy" onclick="A.trSaveEvent()">SAVE CHANGES</button><button class="btn btn-ghost" onclick="A.trDelEvent()">DELETE TEST</button>`
+      ${!isAdmin()?""
+          :ev?`<button class="btn btn-navy" onclick="A.trSaveEvent()">SAVE CHANGES</button><button class="btn btn-ghost" onclick="A.trDelEvent()">DELETE TEST</button>`
           :`<button class="btn btn-navy" onclick="A.trSaveEvent()">SAVE AS TEST</button>`}
     </div>
     <div class="row">
@@ -2825,7 +2898,7 @@ function testReportHTML(){
       <button class="btn btn-ghost" onclick="A.trDownload()">DOWNLOAD REPORT FILE</button>
     </div>
     ${bad?`<div class="warn">"From" is after "To" — swap the dates.</div>`:""}
-    <div class="hint">Lines come from Setup${T.gender==="All"?" — each athlete is graded against the line for their own gender":` (${esc(T.gender.toLowerCase())})`}. Save each test once so the growth tracker can plot it. Blank headline = the suggested text shown in grey. ${ev?"":"<b>This test is not saved yet</b> — it will not show up in later growth trackers until you save it."}${window.self!==window.top?" <b>Inside the website, PRINT downloads the report file</b> — open it and print from there.":""}</div>
+    <div class="hint">Lines come from Setup${T.gender==="All"?" — each athlete is graded against the line for their own gender":` (${esc(T.gender.toLowerCase())})`}. Save each test once so the growth tracker can plot it. Blank headline = the suggested text shown in grey. ${!isAdmin()?"<b>Viewer access:</b> you can build and print any report; saving or deleting a test is admin-only, and headline edits are for this print only.":ev?"":"<b>This test is not saved yet</b> — it will not show up in later growth trackers until you save it."}${window.self!==window.top?" <b>Inside the website, PRINT downloads the report file</b> — open it and print from there.":""}</div>
   </div></div>`;
   let body;
   if(!team.length) body=`<div class="alert">No ${T.gender==="All"?"":esc(T.gender.toLowerCase())+" "}athletes are tagged with ${esc(T.sport)}. Tag athletes on the Athletes tab, or pick another ${T.by==="period"?"class period":"sport"} or gender.</div>`;
@@ -2851,10 +2924,11 @@ Object.assign(A,{
   trDates(k,v){ if(!v) return; S.tr[k]=v; if(k==="from"&&S.tr.to<v) S.tr.to=v; render(); },
   trHeadline(){ const g=id=>(document.getElementById(id)||{}).value||""; const ev=trCurEvent();
     const v1=g("tr-v1").trim(), v2=g("tr-v2").trim(), note=g("tr-note").trim();
-    if(ev){ const list=S.testEvents.map(e=>e.id===ev.id?{...e,v1,v2,note}:e);
+    if(ev && isAdmin()){ const list=S.testEvents.map(e=>e.id===ev.id?{...e,v1,v2,note}:e);
       trSaveEvents(list).then(()=>render()).catch(e=>say("Couldn't save the headline.\n\n"+(e.message||e))); }
     else { Object.assign(S.tr,{v1,v2,note}); render(); } },
   async trSaveEvent(){
+    if(needAdmin()) return;
     const T=S.tr, name=((document.getElementById("tr-name")||{}).value||"").trim();
     if(!name){ say("Give the test a name, like \"Test 2\" or \"Winter Max\"."); return; }
     if(T.from>T.to){ say("\"From\" is after \"To\" — swap the dates first."); return; }
@@ -2869,7 +2943,7 @@ Object.assign(A,{
     try{ await trSaveEvents(list); render(); }
     catch(e){ if(!ev) T.eventId=""; say("Couldn't save the test.\n\n"+(e.message||e)); }
   },
-  async trDelEvent(){ const ev=trCurEvent(); if(!ev) return;
+  async trDelEvent(){ if(needAdmin()) return; const ev=trCurEvent(); if(!ev) return;
     if(!(await ask(`Delete the saved test "${ev.name}" (${trRange(ev.from,ev.to)})?\n\nNo athlete numbers are deleted — only the saved test, so it drops off the growth tracker.`,{title:"Delete saved test",ok:"Delete",danger:true}))) return;
     try{ await trSaveEvents(S.testEvents.filter(e=>e.id!==ev.id)); S.tr.eventId=""; if(S.tr.cmp===ev.id) S.tr.cmp="prev"; render(); }
     catch(e){ say("Couldn't delete it.\n\n"+(e.message||e)); } },
@@ -2889,7 +2963,7 @@ Object.assign(A,{
 /* ---------------- boot + live sync ---------------- */
 async function boot(){
   if(S.ready) return render();
-  try{await DB.load();}catch(e){console.error(e);S.dbError=e.message||String(e);}
+  try{await Promise.all([DB.load(), loadRole()]);}catch(e){console.error(e);S.dbError=e.message||String(e);}
   S.ready=true; render();
   if(useSupa){
     /* push-based updates */
