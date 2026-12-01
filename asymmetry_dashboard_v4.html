@@ -842,6 +842,47 @@ function setSyncStatus(state, label){
   }
 }
 
+/* In-page replacements for browser pop-ups (alert / confirm). Google Sites shows this page inside a
+   sandboxed frame where browser pop-ups are silently blocked (an "are you sure" box just answers
+   false), so every warning and "are you sure?" has to be drawn on the page itself. */
+function nnDialog(message, opts){
+  opts = opts || {};
+  return new Promise(function(resolve){
+    var back = document.createElement('div');
+    back.setAttribute('style','position:fixed;inset:0;background:rgba(5,10,30,.6);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;font-family:inherit');
+    var box = document.createElement('div');
+    box.setAttribute('style','background:#fff;color:#111827;border-radius:14px;max-width:440px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden');
+    var head = document.createElement('div');
+    head.setAttribute('style','background:#002F55;color:#fff;font-weight:800;letter-spacing:.04em;padding:12px 18px;font-size:15px;border-bottom:3px solid #FF4800');
+    head.textContent = opts.title || (opts.ask ? 'Please confirm' : 'Heads up');
+    var body = document.createElement('div');
+    body.setAttribute('style','padding:18px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;max-height:50vh;overflow-y:auto');
+    body.textContent = String(message);
+    var foot = document.createElement('div');
+    foot.setAttribute('style','display:flex;gap:10px;justify-content:flex-end;padding:0 18px 18px');
+    function btn(label, primary, danger){
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+      b.setAttribute('style','font:inherit;font-weight:800;font-size:13.5px;border-radius:8px;padding:10px 18px;cursor:pointer;border:1px solid '
+        + (primary ? (danger ? '#DC2626;background:#DC2626;color:#fff' : '#002F55;background:#002F55;color:#fff') : '#D1D5DB;background:#fff;color:#111827'));
+      return b;
+    }
+    function done(v){ if(back.parentNode) back.parentNode.removeChild(back); resolve(v); }
+    if(opts.ask){
+      var no = btn(opts.cancel || 'Cancel', false); no.onclick = function(){ done(false); };
+      foot.appendChild(no);
+    }
+    var yes = btn(opts.ok || (opts.ask ? 'Yes, continue' : 'OK'), true, !!opts.danger);
+    yes.onclick = function(){ done(true); };
+    foot.appendChild(yes);
+    back.onclick = function(e){ if(e.target === back) done(false); };
+    box.appendChild(head); box.appendChild(body); box.appendChild(foot); back.appendChild(box);
+    document.body.appendChild(back);
+    setTimeout(function(){ yes.focus(); }, 30);
+  });
+}
+function nnSay(message, title){ return nnDialog(message, {title:title}); }
+function nnAsk(message, opts){ opts = opts || {}; opts.ask = true; return nnDialog(message, opts); }
+
 // ── SUPABASE CONFIG ─────────────────────────────────────────────────
 const SUPABASE_URL = 'https://qyhlsoidbyiwlatpoewl.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_cZE5LZny7o9pQKpf48J2cA_Xp1vGbTn';
@@ -1016,16 +1057,16 @@ function exportArchive(){
 
 function importArchive(file){
   const reader=new FileReader();
-  reader.onload=e=>{
+  reader.onload=async e=>{
     try{
       const archive=JSON.parse(e.target.result);
       if(!archive.sports||!Array.isArray(archive.sports))throw new Error('Invalid archive');
-      if(!confirm('This will replace ALL current data with the archive from '+archive.exportDate+'. Continue?'))return;
+      if(!(await nnAsk('This will replace ALL current data with the archive from '+archive.exportDate+'. Continue?',{title:'Restore archive',ok:'Replace all data',danger:true})))return;
       SPORTS=archive.sports;
       activeSport=SPORTS[0].id;
       saveData();renderSportTabs();renderNav();renderTab();
       toast('Archive restored from '+archive.exportDate);
-    }catch(err){alert('Invalid archive file: '+err.message);}
+    }catch(err){nnSay('Invalid archive file: '+err.message);}
   };
   reader.readAsText(file);
 }
@@ -1483,10 +1524,10 @@ function buildLog(sp){
   });
   return h;
 }
-function delEntry(key){
+async function delEntry(key){
   if(needAdmin())return;
   const parts=key.split('|'),name=parts[0],date=parts[1];
-  if(!confirm('Delete entry for '+name+' on '+date+'?'))return;
+  if(!(await nnAsk('Delete entry for '+name+' on '+date+'?',{title:'Delete entry',ok:'Delete',danger:true})))return;
   const sp=getSport();
   const idx=sp.entries.findIndex(e=>e.name===name&&e.date===date);
   if(idx>-1)sp.entries.splice(idx,1);
@@ -1733,13 +1774,13 @@ function buildRoster(sp){
 function addAthlete(){
   const sp=getSport(),name=document.getElementById('newAthName').value.trim(),pos=parseInt(document.getElementById('newAthPos').value);
   if(!name){return;}
-  if(sp.roster.find(a=>a.n===name)){alert('Already on roster.');return;}
+  if(sp.roster.find(a=>a.n===name)){nnSay('Already on roster.');return;}
   sp.roster.push({n:name,p:pos});saveData();renderTab();
 }
 function removeAthleteBtn(btn){removeAthlete(btn.getAttribute('data-name'));}
-function removeAthlete(name){
+async function removeAthlete(name){
   if(needAdmin())return;
-  if(!confirm('Remove '+name+'?'))return;
+  if(!(await nnAsk('Remove '+name+' from the roster?',{title:'Remove athlete',ok:'Remove',danger:true})))return;
   const sp=getSport();sp.roster=sp.roster.filter(a=>a.n!==name);saveData();renderTab();
 }
 
@@ -1836,7 +1877,7 @@ function updateBulkProg(){
 }
 function saveBulk(){
   const sp=getSport(),date=document.getElementById('entryDate').value;
-  if(!date){alert('Select a date.');return;}
+  if(!date){nnSay('Select a date.');return;}
   const sorted=[...sp.roster].sort((a,b)=>a.n.localeCompare(b.n));let saved=0;
   sorted.forEach((a,i)=>{
     const l1=parseFloat(document.getElementById('bk_'+i+'_l1').value)||0;if(!l1)return;
@@ -1894,9 +1935,9 @@ function kioskLive(){
   else{res.textContent='Enter data above to see live asymmetry';res.style.color='var(--text-soft)';}
 }
 function kioskSave(){
-  if(!kioskSelAth){alert('No athlete selected.');return;}
-  const date=document.getElementById('entryDate').value;if(!date){alert('Set a session date first.');return;}
-  const s1l1val=parseFloat(document.getElementById('ks1l1').value)||0;if(!s1l1val){alert('Enter at least S1-L1.');return;}
+  if(!kioskSelAth){nnSay('No athlete selected.');return;}
+  const date=document.getElementById('entryDate').value;if(!date){nnSay('Set a session date first.');return;}
+  const s1l1val=parseFloat(document.getElementById('ks1l1').value)||0;if(!s1l1val){nnSay('Enter at least S1-L1.');return;}
   const entry={name:kioskSelAth.n,pos:kioskSelAth.p,date,notes:'kiosk'};
   ['s1l1','s1r1','s1l2','s1r2','s1l3','s1r3','s1l4','s1r4','s1l5','s1r5','s1l6','s1r6'].forEach(k=>{
     const el=document.getElementById('k'+k);entry[k]=el?parseFloat(el.value)||0:0;
@@ -2099,7 +2140,7 @@ function showImportPreview(){
   }).join('');
 }
 function doImport(){
-  const sp=getSport(),date=document.getElementById('entryDate').value;if(!date){alert('Select a date.');return;}
+  const sp=getSport(),date=document.getElementById('entryDate').value;if(!date){nnSay('Select a date.');return;}
   let added=0;
   importRows.forEach(r=>{
     if(!r.s1l1&&!r.s1l2&&!r.s1l3&&!r.s1l4&&!r.s1l5&&!r.s1l6)return;
@@ -2133,7 +2174,7 @@ function pickColor(el){document.querySelectorAll('.color-swatch').forEach(s=>s.c
 function openAddSport(){if(needAdmin())return;document.getElementById('addSportModal').classList.add('open');}
 function closeAddSport(){document.getElementById('addSportModal').classList.remove('open');}
 function addSport(){
-  const name=document.getElementById('newSportName').value.trim();if(!name){alert('Enter a name.');return;}
+  const name=document.getElementById('newSportName').value.trim();if(!name){nnSay('Enter a name.');return;}
   const positions=document.getElementById('newSportPos').value.split(',').map(p=>p.trim().toUpperCase()).filter(Boolean).slice(0,3);
   const id='sport_'+Date.now();
   SPORTS.push({id,name,color:selColor,positions,posColors:[selColor,selColor,selColor],roster:[],entries:[]});
@@ -2193,9 +2234,9 @@ function closeEditSport(){document.getElementById('editSportModal').classList.re
 function pickEditColor(el){document.querySelectorAll('#editColorSwatches .color-swatch').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');editSportColor=el.dataset.col;}
 function saveEditSport(){
   const s=SPORTS.find(x=>x.id===editSportId);if(!s)return;
-  const name=document.getElementById('editSportName').value.trim();if(!name){alert('Enter a name.');return;}
+  const name=document.getElementById('editSportName').value.trim();if(!name){nnSay('Enter a name.');return;}
   const newPos=document.getElementById('editSportPos').value.split(',').map(p=>p.trim().toUpperCase()).filter(Boolean).slice(0,3);
-  if(!newPos.length){alert('Enter at least one position group.');return;}
+  if(!newPos.length){nnSay('Enter at least one position group.');return;}
   // Clamp any athlete positions that no longer exist
   s.roster.forEach(a=>{if(a.p>=newPos.length)a.p=0;});
   s.entries.forEach(e=>{if(e.pos>=newPos.length)e.pos=0;});
@@ -2204,11 +2245,20 @@ function saveEditSport(){
   saveData(); closeEditSport(); renderSportTabs(); renderTab();
   toast('Sport updated');
 }
-function deleteSport(){
+async function deleteSport(){
   if(needAdmin())return;
-  if(SPORTS.length<=1){alert('Cannot delete the last sport.');return;}
+  if(SPORTS.length<=1){nnSay('Cannot delete the last sport.');return;}
   const s=SPORTS.find(x=>x.id===editSportId);if(!s)return;
-  if(!confirm('Delete '+s.name+' and all its data? This cannot be undone.'))return;
+  if(!(await nnAsk('Delete '+s.name+' and all its data? This cannot be undone.',{title:'Delete sport',ok:'Delete',danger:true})))return;
+  // Remove the cloud copy first. Before this, only the local copy went away and the sport came back on the next sync.
+  try{
+    const {data,error}=await sbClient.from('sport_blobs').delete().eq('id',DASHBOARD_ID+':'+s.id).select('id');
+    if(error) throw error;
+    if(!data||!data.length){
+      const {data:still}=await sbClient.from('sport_blobs').select('id').eq('id',DASHBOARD_ID+':'+s.id);
+      if(still&&still.length){ nnSay('The database did not delete '+s.name+'. Only an admin can delete a sport.','Not deleted'); return; }
+    }
+  }catch(e){ nnSay('Could not delete '+s.name+' from the database. Nothing was changed.\n\n'+(e.message||e),'Not deleted'); return; }
   SPORTS=SPORTS.filter(x=>x.id!==editSportId);
   activeSport=SPORTS[0].id;
   saveData(); closeEditSport(); renderSportTabs(); renderTab();
@@ -2343,7 +2393,7 @@ function saveEditAth(){
   const sp=getSport();
   const newName=document.getElementById('editAthName').value.trim();
   const newPos=parseInt(document.getElementById('editAthPos').value);
-  if(!newName){alert('Name cannot be empty.');return;}
+  if(!newName){nnSay('Name cannot be empty.');return;}
   // Auto-capitalize first letter of each word
   const capName=newName.replace(/\b\w/g,c=>c.toUpperCase());
   // Update roster
@@ -2374,7 +2424,7 @@ function buildEmailReport(){
   const reportDate=new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 
   const w=window.open('','_blank','width=900,height=1100,scrollbars=yes');
-  if(!w){alert('Please allow popups to generate the report.');return;}
+  if(!w){nnSay('Please allow popups to generate the report.');return;}
 
   function pwr5Rows(arr){
     return arr.slice(0,5).map((a,i)=>

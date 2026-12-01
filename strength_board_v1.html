@@ -267,7 +267,48 @@ const DB = {
   async upsertExercise(e){ setSyncBadge('syncing','Saving…'); if(useSupa){const{error}=await supa.from("exercises").upsert(e);if(error){setSyncBadge('err','Sync failed');throw error;}} this.localSave(); setSyncBadge('ok','Saved just now'); },
   async deleteExercise(id){ setSyncBadge('syncing','Saving…'); if(useSupa){const{error}=await supa.from("exercises").delete().eq("id",id);if(error){setSyncBadge('err','Sync failed');throw error;}} this.localSave(); setSyncBadge('ok','Saved just now'); }
 };
-function dbFail(e){ console.error(e); alert("Save failed — check your connection / Supabase setup.\n\n" + (e.message||e)); }
+/* In-page replacements for browser pop-ups (alert / confirm). Google Sites shows this page inside a
+   sandboxed frame where browser pop-ups are silently blocked (an "are you sure" box just answers
+   false), so every warning and "are you sure?" has to be drawn on the page itself. */
+function nnDialog(message, opts){
+  opts = opts || {};
+  return new Promise(function(resolve){
+    var back = document.createElement('div');
+    back.setAttribute('style','position:fixed;inset:0;background:rgba(5,10,30,.6);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;font-family:inherit');
+    var box = document.createElement('div');
+    box.setAttribute('style','background:#fff;color:#111827;border-radius:14px;max-width:440px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden');
+    var head = document.createElement('div');
+    head.setAttribute('style','background:#002F55;color:#fff;font-weight:800;letter-spacing:.04em;padding:12px 18px;font-size:15px;border-bottom:3px solid #FF4800');
+    head.textContent = opts.title || (opts.ask ? 'Please confirm' : 'Heads up');
+    var body = document.createElement('div');
+    body.setAttribute('style','padding:18px;font-size:14.5px;line-height:1.55;white-space:pre-wrap;max-height:50vh;overflow-y:auto');
+    body.textContent = String(message);
+    var foot = document.createElement('div');
+    foot.setAttribute('style','display:flex;gap:10px;justify-content:flex-end;padding:0 18px 18px');
+    function btn(label, primary, danger){
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+      b.setAttribute('style','font:inherit;font-weight:800;font-size:13.5px;border-radius:8px;padding:10px 18px;cursor:pointer;border:1px solid '
+        + (primary ? (danger ? '#DC2626;background:#DC2626;color:#fff' : '#002F55;background:#002F55;color:#fff') : '#D1D5DB;background:#fff;color:#111827'));
+      return b;
+    }
+    function done(v){ if(back.parentNode) back.parentNode.removeChild(back); resolve(v); }
+    if(opts.ask){
+      var no = btn(opts.cancel || 'Cancel', false); no.onclick = function(){ done(false); };
+      foot.appendChild(no);
+    }
+    var yes = btn(opts.ok || (opts.ask ? 'Yes, continue' : 'OK'), true, !!opts.danger);
+    yes.onclick = function(){ done(true); };
+    foot.appendChild(yes);
+    back.onclick = function(e){ if(e.target === back) done(false); };
+    box.appendChild(head); box.appendChild(body); box.appendChild(foot); back.appendChild(box);
+    document.body.appendChild(back);
+    setTimeout(function(){ yes.focus(); }, 30);
+  });
+}
+function nnSay(message, title){ return nnDialog(message, {title:title}); }
+function nnAsk(message, opts){ opts = opts || {}; opts.ask = true; return nnDialog(message, opts); }
+
+function dbFail(e){ console.error(e); nnSay("Save failed — check your connection / Supabase setup.\n\n" + (e.message||e)); }
 
 /* ---------------- derived helpers ---------------- */
 const testsFor = (aid,exid) => S.tests.filter(t=>t.athlete_id===aid&&t.ex_id===exid);
@@ -411,7 +452,7 @@ function readProfileForm(){
   const g = id => document.getElementById(id).value.trim();
   const f = {first_name:g("pf-first"),last_name:g("pf-last"),gender:document.getElementById("pf-gender").value,
     grad_year:g("pf-grad"),height:g("pf-height")?+g("pf-height"):null,weight:+g("pf-weight"),sports:g("pf-sports")};
-  if (!f.first_name||!f.last_name||!(f.weight>0)){ alert("Name and body weight are required — relative strength can't compute without body weight."); return null; }
+  if (!f.first_name||!f.last_name||!(f.weight>0)){ nnSay("Name and body weight are required — relative strength can't compute without body weight."); return null; }
   return f;
 }
 
@@ -630,13 +671,13 @@ const A = {
   async delAthlete(id){
     if(needAdmin()) return;
     const a=S.athletes.find(x=>x.id===id);
-    if(!confirm(`Delete ${a.first_name} ${a.last_name} and all their tests? This can't be undone.`))return;
+    if(!(await nnAsk(`Delete ${a.first_name} ${a.last_name} and all their tests? This can't be undone.`,{title:'Delete athlete',ok:'Delete',danger:true})))return;
     S.athletes=S.athletes.filter(x=>x.id!==id); S.tests=S.tests.filter(t=>t.athlete_id!==id); render();
     try{ await DB.deleteAthlete(id); }catch(e){ dbFail(e); }
   },
   async delTest(id){
     if(needAdmin()) return;
-    if(!confirm("Delete this test entry? This can't be undone."))return;
+    if(!(await nnAsk("Delete this test entry? This can't be undone.",{title:'Delete entry',ok:'Delete',danger:true})))return;
     S.tests=S.tests.filter(t=>t.id!==id); render();
     try{ await DB.deleteTest(id); }catch(e){ dbFail(e); }
   },
@@ -681,14 +722,14 @@ const A = {
   async delEx(id){
     if(needAdmin()) return;
     const ex=S.exercises.find(e=>e.id===id);
-    if(!confirm(`Remove ${ex.name}? Past test entries stay in the database but won't display.`))return;
+    if(!(await nnAsk(`Remove ${ex.name}? Past test entries stay in the database but won't display.`,{title:'Remove exercise',ok:'Remove',danger:true})))return;
     S.exercises=S.exercises.filter(e=>e.id!==id); render();
     try{ await DB.deleteExercise(id); }catch(e){ dbFail(e); }
   },
   async addEx(){
     if(needAdmin()) return;
     const g=id=>document.getElementById(id).value;
-    const name=g("nx-name").trim(); if(!name){alert("Give the exercise a name.");return;}
+    const name=g("nx-name").trim(); if(!name){nnSay("Give the exercise a name.");return;}
     const ex={id:uid(),name,unit:g("nx-unit"),kpi_type:g("nx-type"),
       kpi_m:g("nx-m")===""?null:+g("nx-m"),kpi_f:g("nx-f")===""?null:+g("nx-f"),
       sort:S.exercises.length+1};
