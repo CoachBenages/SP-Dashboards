@@ -337,6 +337,12 @@ body.kiosk-locked .ed-pen{display:none}
 .dash-note{font-size:12px;color:var(--text-soft);margin:-6px 0 14px}
 .dash-note a{color:var(--navy);font-weight:700}
 
+/* roles */
+.role-badge{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;vertical-align:middle}
+.role-badge.admin{background:#FA4616;color:#fff}
+.role-badge.viewer{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)}
+body.viewer .ed-pen{display:none}
+
 </style>
 </head>
 <body>
@@ -922,9 +928,21 @@ function attendanceFor(a, from, to){
 
 window.addEventListener('load', init);
 
+/* ---------- ROLES ----------
+   Admins (listed in the cmj_admins table) get everything.
+   Everyone else is a Viewer: dashboard, attendance, trends, reports, and the kiosk.
+   The database enforces this too, so hiding tabs is a convenience, not the lock. */
+const ADMIN_TABS = ['edit','admin'];
+async function loadRole(){
+  try { const { data, error } = await sb.rpc('is_cmj_admin'); S.isAdmin = !error && data === true; }
+  catch(e){ S.isAdmin = false; }
+  document.body.classList.toggle('viewer', !S.isAdmin);
+}
+const canSeeTab = tab => S.isAdmin || !ADMIN_TABS.includes(tab);
+
 async function init(){
   const { data:{ session } } = await sb.auth.getSession();
-  if(session){ S.user = session.user; showApp(); await loadAll(); }
+  if(session){ S.user = session.user; await loadRole(); showApp(); await loadAll(); }
   else showLogin();
 }
 
@@ -937,7 +955,7 @@ window.handleLogin = async function(){
   if(!password){ err.textContent='Enter your password.'; return; }
   const { data, error } = await sb.auth.signInWithPassword({ email, password });
   if(error){ err.textContent = error.message; return; }
-  S.user = data.user; showApp(); await loadAll();
+  S.user = data.user; await loadRole(); showApp(); await loadAll();
 };
 
 window.handleLogout = async function(){ await sb.auth.signOut(); S.user=null; showLogin(); };
@@ -975,7 +993,7 @@ function applyLockState(){
   const locked = isLocked();
   document.body.classList.toggle('kiosk-locked', locked);
   document.querySelectorAll('.nav-tab').forEach(t=>{
-    t.style.display = (locked && t.dataset.tab!=='kiosk') ? 'none' : '';
+    t.style.display = ((locked && t.dataset.tab!=='kiosk') || !canSeeTab(t.dataset.tab)) ? 'none' : '';
   });
   document.getElementById('kioskLockBtn').style.display = locked ? 'none' : '';
   document.getElementById('signOutBtn').style.display   = locked ? 'none' : '';
@@ -1015,7 +1033,7 @@ window.doUnlock = async function(){
 function showApp(){
   document.getElementById('loginScreen').style.display='none';
   document.getElementById('dashboard').classList.add('active');
-  document.getElementById('userEmail').textContent = S.user.email;
+  document.getElementById('userEmail').innerHTML = `${esc(S.user.email)} <span class="role-badge ${S.isAdmin?'admin':'viewer'}">${S.isAdmin?'Admin':'Viewer'}</span>`;
   tickClock(); setInterval(tickClock,1000);
   applyLockState();
 }
@@ -1116,7 +1134,7 @@ window.loadDashboard = function(){
   const present = ctodays.filter(j=>!j.is_medical).length;
   const medical = ctodays.filter(j=>j.is_medical).length;
   const absent = session ? Math.max(counted.length-(present+medical),0) : 0;
-  const toReview = roster.filter(a=>a.weight_goal_set_by==='athlete').length;
+  const toReview = S.isAdmin ? roster.filter(a=>a.weight_goal_set_by==='athlete').length : 0;
   document.getElementById('sessionBanner').innerHTML = (session ? '' :
     `<div class="banner">No ${sportName(sportId)} session scheduled ${DAYS[dow(d)]}day (training days: ${sessionDays(sportId).join(', ')}). Check-ins still save, but nobody is marked absent today.</div>`)
     + (toReview ? `<div class="banner banner-info">${toReview} athlete-set bodyweight goal${toReview===1?'':'s'} to review &mdash; <a href="#" onclick="goReviewGoals();return false">open Bodyweight Goals</a></div>` : '');
@@ -1867,6 +1885,7 @@ function buildWeekly(){
 
 /* ---------- TABS ---------- */
 window.switchTab = function(btn, tab){
+  if(!canSeeTab(tab)) return;
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   btn.classList.add('active');
@@ -1903,6 +1922,7 @@ window.renderEditSearch = function(){
 };
 
 window.openEditor = function(id){
+  if(!S.isAdmin) return;
   if(isLocked()) return;
   const a = S.athletes.find(x=>x.id===id);
   if(!a) return;
