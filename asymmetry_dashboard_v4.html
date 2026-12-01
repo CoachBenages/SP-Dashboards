@@ -228,6 +228,12 @@ tr:hover td{filter:brightness(.97);}
 @keyframes syncPulse{0%,100%{opacity:1;}50%{opacity:.35;}}
 .sync-flash{animation:syncFlash 0.6s ease;}
 @keyframes syncFlash{0%{transform:scale(1.35);}100%{transform:scale(1);}}
+/* roles */
+.role-badge{display:inline-flex;align-items:center;padding:4px 9px;border-radius:5px;font-size:10px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
+.role-badge.admin{background:#FA4616;color:#fff}
+.role-badge.viewer{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)}
+.role-badge.unknown{background:rgba(255,255,255,.08);color:#fff;border:1px dashed rgba(255,255,255,.35)}
+body.viewer .admin-only{display:none!important}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -250,7 +256,7 @@ tr:hover td{filter:brightness(.97);}
   <div class="sport-switcher-inner">
     <span class="sport-switcher-label">Program:</span>
     <div id="sportTabs"></div>
-    <button class="add-sport-btn" onclick="openAddSport()">+ Add Sport</button>
+    <button class="add-sport-btn admin-only" onclick="openAddSport()">+ Add Sport</button>
   </div>
 </div>
 
@@ -268,6 +274,7 @@ tr:hover td{filter:brightness(.97);}
       <button class="hdr-btn hdr-btn-ghost" onclick="openModal('import')" style="background:rgba(33,150,243,.25);border-color:rgba(33,150,243,.6);">&#128194; Import</button>
       <button class="hdr-btn hdr-btn-ghost" onclick="openModal('kiosk')" style="background:rgba(76,175,80,.25);border-color:rgba(76,175,80,.6);">&#127947; Rack Entry</button>
       <button class="hdr-btn hdr-btn-orange" onclick="openModal('bulk')">&#128203; Coach Entry</button>
+      <span id="roleBadge"></span>
       <div class="sync-badge" id="syncBadge"><div class="sync-dot" id="syncDot"></div><span id="syncText">Synced</span></div>
       <button class="hdr-btn hdr-btn-ghost" onclick="sbClient.auth.signOut()" title="Log out">&#128274; Log Out</button>
     </div>
@@ -842,6 +849,24 @@ const sbClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const DASHBOARD_ID = 'asymmetry';
 let realtimeChannel = null;
 let saveTimer = null;
+// Admin vs viewer. Viewers can enter and save jump data and edit athletes; removing athletes,
+// deleting entries, and adding/editing/deleting sports are admin-only. null = role check failed -> show everything.
+let userRole = null;
+const isAdmin = () => userRole !== 'viewer';
+function needAdmin(){
+  if(isAdmin()) return false;
+  toast('Only an admin can do that. Ask Coach Benages.');
+  return true;
+}
+async function loadRole(){
+  try{ const {data,error} = await sbClient.rpc('is_cmj_admin'); userRole = error ? null : (data===true ? 'admin' : 'viewer'); }
+  catch(e){ userRole = null; }
+  document.body.classList.toggle('viewer', userRole==='viewer');
+  const el=document.getElementById('roleBadge');
+  if(el) el.innerHTML = userRole==='admin' ? '<span class="role-badge admin">Admin</span>'
+    : userRole==='viewer' ? '<span class="role-badge viewer">Viewer</span>'
+    : '<span class="role-badge unknown" title="Could not check access level - reload">Role ?</span>';
+}
 let cloudReady = false; // becomes true only after a successful first cloud sync — blocks saves before then
 
 function saveData(){
@@ -959,6 +984,7 @@ async function doLogin(){
 async function onLoginSuccess(){
   document.getElementById('loginGate').classList.add('hidden');
   document.getElementById('appRoot').classList.remove('app-hidden');
+  await loadRole();
   await syncFromCloud();
   subscribeRealtime();
 }
@@ -1450,7 +1476,7 @@ function buildLog(sp){
       h+='<td style="font-weight:800;color:'+flagClr(c.flag)+'">'+(c.pct!=null?c.pct.toFixed(1)+'%':'&mdash;')+'</td>';
       h+='<td>'+flagHTML(c.flag)+'</td>';
       h+='<td style="font-size:11px;color:var(--text-soft);">'+(e.notes||'')+'</td>';
-      h+='<td><button onclick="delEntry(\''+e.name.replace(/'/g,"\\'")+'|'+e.date+'\')" style="background:none;border:none;cursor:pointer;color:#ccc;font-size:14px;" title="Delete">&#128465;</button></td>';
+      h+='<td>'+(isAdmin()?'<button onclick="delEntry(\''+e.name.replace(/'/g,"\\'")+'|'+e.date+'\')" style="background:none;border:none;cursor:pointer;color:#ccc;font-size:14px;" title="Delete">&#128465;</button>':'')+'</td>';
       h+='</tr>';
     });
     h+='</tbody></table></div>';
@@ -1458,6 +1484,7 @@ function buildLog(sp){
   return h;
 }
 function delEntry(key){
+  if(needAdmin())return;
   const parts=key.split('|'),name=parts[0],date=parts[1];
   if(!confirm('Delete entry for '+name+' on '+date+'?'))return;
   const sp=getSport();
@@ -1697,7 +1724,7 @@ function buildRoster(sp){
     h+='<div class="rc-avatar" style="background:'+col+'22;color:'+col+'">'+ini(a.n)+'</div>';
     h+='<div style="flex:1"><div class="rc-name">'+a.n+domLegIcon+'</div><div class="rc-pos">'+(sp.positions[a.p]||'-')+'</div></div>';
     h+='<button data-name="'+a.n.replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'" data-pos="'+a.p+'" onclick="openEditAthBtn(this)" style="background:none;border:none;cursor:pointer;color:#bbb;font-size:14px;padding:3px 5px;border-radius:4px;" title="Edit">&#9998;</button>';
-    h+='<button class="rc-del" data-name="'+a.n.replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'" onclick="removeAthleteBtn(this)" title="Remove">&#x2715;</button>';
+    if(isAdmin()) h+='<button class="rc-del" data-name="'+a.n.replace(/&/g,'&amp;').replace(/"/g,'&quot;')+'" onclick="removeAthleteBtn(this)" title="Remove">&#x2715;</button>';
     h+='</div>';
   });
   h+='</div>';
@@ -1711,6 +1738,7 @@ function addAthlete(){
 }
 function removeAthleteBtn(btn){removeAthlete(btn.getAttribute('data-name'));}
 function removeAthlete(name){
+  if(needAdmin())return;
   if(!confirm('Remove '+name+'?'))return;
   const sp=getSport();sp.roster=sp.roster.filter(a=>a.n!==name);saveData();renderTab();
 }
@@ -1721,7 +1749,7 @@ function renderSportTabs(){
   SPORTS.forEach(s=>{
     const b=document.createElement('button');
     b.className='sport-tab'+(s.id===activeSport?' active':'');
-    b.innerHTML='<span class="sport-dot" style="background:'+s.color+'"></span>'+s.name+' <span style="font-size:10px;opacity:.6;margin-left:3px;">&#9998;</span>';
+    b.innerHTML='<span class="sport-dot" style="background:'+s.color+'"></span>'+s.name+(isAdmin()?' <span style="font-size:10px;opacity:.6;margin-left:3px;">&#9998;</span>':'');
     b.onclick=(e)=>{if(e.target.tagName==='SPAN'&&e.target.style.fontSize==='10px'){openEditSport(s.id);}else{switchSport(s.id);}};
     el.appendChild(b);
   });
@@ -2102,7 +2130,7 @@ function downloadTemplate(){
 }
 
 function pickColor(el){document.querySelectorAll('.color-swatch').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');selColor=el.dataset.col;}
-function openAddSport(){document.getElementById('addSportModal').classList.add('open');}
+function openAddSport(){if(needAdmin())return;document.getElementById('addSportModal').classList.add('open');}
 function closeAddSport(){document.getElementById('addSportModal').classList.remove('open');}
 function addSport(){
   const name=document.getElementById('newSportName').value.trim();if(!name){alert('Enter a name.');return;}
@@ -2151,6 +2179,7 @@ function doPrint(){
 // (moved to global state block)
 function openEditSportModal(id){openEditSport(id);}
 function openEditSport(id){
+  if(needAdmin())return;
   const s=SPORTS.find(x=>x.id===id);if(!s)return;
   editSportId=id; editSportColor=s.color;
   document.getElementById('editSportName').value=s.name;
@@ -2176,6 +2205,7 @@ function saveEditSport(){
   toast('Sport updated');
 }
 function deleteSport(){
+  if(needAdmin())return;
   if(SPORTS.length<=1){alert('Cannot delete the last sport.');return;}
   const s=SPORTS.find(x=>x.id===editSportId);if(!s)return;
   if(!confirm('Delete '+s.name+' and all its data? This cannot be undone.'))return;

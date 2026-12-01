@@ -128,6 +128,11 @@
     body { background: white; }
   }
 
+/* roles */
+.role-badge{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;vertical-align:middle}
+.role-badge.admin{background:#FA4616;color:#fff}
+.role-badge.viewer{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)}
+.role-badge.unknown{background:rgba(255,255,255,.08);color:#fff;border:1px dashed rgba(255,255,255,.35)}
 </style>
 </head>
 <body>
@@ -331,6 +336,24 @@ let entries = [];    // {athleteId, week, lift, load, vel}
 let selectedAthleteId = null;
 let pendingDelete = null;
 let pendingRemoveAthlete = null;
+// Admin vs viewer. The database is the real lock (only admins can delete entries);
+// this only hides what a viewer can't use. null = role check failed -> show everything.
+let userRole = null;
+const isAdmin = () => userRole !== 'viewer';
+function needAdmin() {
+  if (isAdmin()) return false;
+  toast('Only an admin can delete. Ask Coach Benages.', true);
+  return true;
+}
+async function loadRole() {
+  try { const { data, error } = await supabaseClient.rpc('is_cmj_admin'); userRole = error ? null : (data === true ? 'admin' : 'viewer'); }
+  catch (e) { userRole = null; }
+}
+function roleBadgeHTML() {
+  if (userRole === 'admin') return ' <span class="role-badge admin">Admin</span>';
+  if (userRole === 'viewer') return ' <span class="role-badge viewer">Viewer</span>';
+  return ' <span class="role-badge unknown" title="Could not check access level - reload">Role ?</span>';
+}
 
 function uid() { return 'a' + Math.random().toString(36).slice(2, 9); }
 
@@ -380,6 +403,7 @@ function addAthlete() {
 }
 
 function removeAthlete(id) {
+  if (needAdmin()) return;
   if (pendingRemoveAthlete !== id) {
     pendingRemoveAthlete = id;
     renderRoster();
@@ -401,7 +425,7 @@ function renderRoster() {
   const sorted = [...athletes].sort((a, b) => a.name.localeCompare(b.name));
   el.innerHTML = sorted.map(a =>
     `<div style="padding:4px 0;border-bottom:1px solid var(--border)">
-       <span class="backlink${pendingRemoveAthlete === a.id ? ' confirming' : ''}" style="${pendingRemoveAthlete === a.id ? '' : 'color:var(--red)'}" onclick="removeAthlete('${a.id}')">${pendingRemoveAthlete === a.id ? 'Confirm remove?' : '&times;'}</span>
+       ${isAdmin() ? `<span class="backlink${pendingRemoveAthlete === a.id ? ' confirming' : ''}" style="${pendingRemoveAthlete === a.id ? '' : 'color:var(--red)'}" onclick="removeAthlete('${a.id}')">${pendingRemoveAthlete === a.id ? 'Confirm remove?' : '&times;'}</span>` : ''}
        &nbsp; <b>${a.name}</b> <span class="pill">${a.position}</span> <span class="pill">${a.tier.startsWith('1') ? 'Tier 1' : 'Tier 2'}</span>
      </div>`
   ).join('');
@@ -482,12 +506,13 @@ function renderEntriesList() {
     <td>${e.lift === 'squat' ? 'Squat' : 'Bench'}</td>
     <td>${e.load} lb</td>
     <td>${e.vel} m/s</td>
-    <td><span class="backlink${armed ? ' confirming' : ''}" style="${armed ? '' : 'color:var(--red)'}" onclick="deleteEntry('${e.athleteId}', ${e.week}, '${e.lift}')">${armed ? 'Confirm delete?' : 'Delete'}</span></td>
+    <td>${isAdmin() ? `<span class="backlink${armed ? ' confirming' : ''}" style="${armed ? '' : 'color:var(--red)'}" onclick="deleteEntry('${e.athleteId}', ${e.week}, '${e.lift}')">${armed ? 'Confirm delete?' : 'Delete'}</span>` : ''}</td>
   </tr>`;
   }).join('');
 }
 
 function deleteEntry(athleteId, week, lift) {
+  if (needAdmin()) return;
   const key = athleteId + '|' + week + '|' + lift;
   if (pendingDelete !== key) {
     // First click: arm the confirmation in-page (browser confirm() is blocked in the Sites iframe).
@@ -872,10 +897,14 @@ function beginSync() {
   supabaseSyncTimer = setInterval(() => pullFromSupabase(false), 15000);
 }
 
-function showApp(email) {
+async function showApp(email) {
   document.getElementById('loginGate').style.display = 'none';
   document.getElementById('app').style.display = 'block';
-  document.getElementById('currentUser').textContent = email ? 'Signed in: ' + email : '';
+  const cu = document.getElementById('currentUser');
+  cu.textContent = email ? 'Signed in: ' + email : '';
+  await loadRole();
+  cu.innerHTML = email ? 'Signed in: ' + email.replace(/[&<>"']/g, '') + roleBadgeHTML() : '';
+  renderRoster(); renderEntriesList();
   beginSync();
 }
 
@@ -902,6 +931,7 @@ async function signIn() {
 }
 
 async function signOut() {
+  userRole = null;
   if (supabaseClient) await supabaseClient.auth.signOut();
   athletes = []; entries = []; selectedAthleteId = null;
   renderRoster(); renderEntryAthleteSelect(); renderOverview(); renderRecalibration(); renderEntriesList();

@@ -173,6 +173,10 @@ kbd{background:var(--panel);border:1px solid var(--rule);padding:1px 5px;
 .login-err{color:#FF6B6B;font-size:12px;margin-top:8px;min-height:16px;}
 .app-hidden{display:none;}
 .sync-badge{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:700;color:var(--dim);background:rgba(255,255,255,.06);padding:5px 10px;border-radius:99px;border:1px solid var(--rule);white-space:nowrap;text-transform:uppercase;letter-spacing:.08em;}
+.role-badge{display:inline-flex;align-items:center;margin-left:8px;padding:5px 10px;border-radius:99px;font-size:10px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
+.role-badge.admin{background:#FA4616;color:#fff}
+.role-badge.viewer{background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35)}
+.role-badge.unknown{background:rgba(255,255,255,.06);color:#fff;border:1px dashed rgba(255,255,255,.35)}
 .sync-dot{width:7px;height:7px;border-radius:50%;background:var(--work);transition:background .2s;}
 .sync-dot.syncing{background:#FFC24B;animation:syncPulse 0.9s ease-in-out infinite;}
 .sync-dot.err{background:#FF6B6B;}
@@ -204,6 +208,7 @@ kbd{background:var(--panel);border:1px solid var(--rule);padding:1px 5px;
       <div class="mark">HUSKIE<span>·</span>BOARD</div>
       <div id="headline"></div>
       <div class="sync-badge" id="syncBadge" style="margin-left:14px;"><div class="sync-dot" id="syncDot"></div><span id="syncText">Synced</span></div>
+      <span id="roleBadge"></span>
       <button class="logout-btn" onclick="sbClient.auth.signOut()" style="margin-left:8px;">Log Out</button>
     </header>
     <div id="strip"><span id="strip-p"></span><span id="strip-t"></span></div>
@@ -496,7 +501,18 @@ async function doLogin(){
   await onLoginSuccess();
 }
 
+// Shows ADMIN / VIEWER. Nothing on this board is deletable, so viewers keep full use of it
+// (including Set up, which is how the day's workout is loaded).
+async function loadRole(){
+  var role = null;
+  try{ var r = await sbClient.rpc('is_cmj_admin'); role = r.error ? null : (r.data===true ? 'admin' : 'viewer'); }catch(e){}
+  var el = $('roleBadge');
+  if(el) el.innerHTML = role==='admin' ? '<span class="role-badge admin">Admin</span>'
+    : role==='viewer' ? '<span class="role-badge viewer">Viewer</span>'
+    : '<span class="role-badge unknown" title="Could not check access level - reload">Role ?</span>';
+}
 async function onLoginSuccess(){
+  loadRole();
   $('loginGate').classList.add('hidden');
   $('appRoot').classList.remove('app-hidden');
   await syncFromCloud();

@@ -131,6 +131,10 @@ input:focus,select:focus{outline:2px solid var(--orange);outline-offset:0;border
 .login-box button:hover{background:var(--navy2);}
 .login-err{color:var(--red);font-size:12px;margin-top:8px;min-height:16px;}
 .app-hidden{display:none;}
+.role-badge{display:inline-flex;align-items:center;padding:5px 10px;border-radius:6px;font-size:11px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
+.role-badge.admin{background:#FF4800;color:#fff}
+.role-badge.viewer{background:#fff;color:#002F55}
+.role-badge.unknown{background:transparent;color:#B7C7D8;border:1px dashed rgba(255,255,255,.4)}
 .sync-badge{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:rgba(255,255,255,.75);background:rgba(255,255,255,.1);padding:6px 11px;border-radius:99px;border:1px solid rgba(255,255,255,.15);white-space:nowrap;}
 .sync-dot{width:8px;height:8px;border-radius:50%;background:#7BC950;transition:background .2s;}
 .sync-dot.syncing{background:#F5C842;animation:syncPulse 0.9s ease-in-out infinite;}
@@ -176,8 +180,27 @@ const S = {
   view: "board", reportId: null, printMode: "compact",
   f: { sport: "All", gender: "All", ex: "All", standing: "All" },
   kiosk: { stage: "pick", meId: null, date: null },
-  histEx: null, editingProfile: false, chartRefs: [], ready: false, dbError: null
+  histEx: null, editingProfile: false, chartRefs: [], ready: false, dbError: null,
+  role: null   /* "admin" | "viewer" | null (check failed -> controls stay visible; the database still enforces) */
 };
+/* Admin vs viewer. Viewers can run the kiosk, add athletes and add tests.
+   Deleting athletes/tests and editing exercise standards are admin-only (the database enforces it too). */
+const isAdmin = () => S.role !== "viewer";
+function needAdmin(){
+  if(isAdmin()) return false;
+  setSyncBadge('err','Admin only');
+  return true;
+}
+async function loadRole(){
+  if(typeof useSupa!=="undefined" && !useSupa){ S.role="admin"; return; }
+  try{ const { data, error } = await sbClient.rpc("is_cmj_admin"); S.role = error ? null : (data===true ? "admin" : "viewer"); }
+  catch(e){ S.role = null; }
+}
+function roleBadgeHTML(){
+  if(S.role==="admin")  return `<span class="role-badge admin">ADMIN</span>`;
+  if(S.role==="viewer") return `<span class="role-badge viewer">VIEWER</span>`;
+  return `<span class="role-badge unknown" title="Could not check access level - reload">ROLE ?</span>`;
+}
 const DEFAULT_EXERCISES = [
   {id:"bsq",name:"Back Squat",unit:"lb",kpi_type:"ratio",kpi_m:1.7,kpi_f:1.25,sort:1},
   {id:"fsq",name:"Front Squat",unit:"lb",kpi_type:"ratio",kpi_m:1.25,kpi_f:1.0,sort:2},
@@ -293,6 +316,7 @@ function headerHTML(){
     <div class="htitle"><div class="t1 osw">NAPERVILLE NORTH</div><div class="t2">Strength &amp; Performance Board</div></div>
     <nav>${tab("board","Board")}${tab("roster","Athletes")}${tab("setup","Setup")}</nav>
     <div class="sync-badge" id="syncBadge"><div class="sync-dot" id="syncDot"></div><span id="syncText">Synced</span></div>
+    ${roleBadgeHTML()}
     <button class="kioskbtn" onclick="A.launchKiosk()">LAUNCH KIOSK →</button>
     <button class="kioskbtn" onclick="sbClient.auth.signOut()" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4);">LOG OUT</button>
   </div></header>`;
@@ -358,7 +382,7 @@ function rosterHTML(){
     <tr><td class="b click" onclick="A.openReport('${a.id}')" style="cursor:pointer">${esc(a.last_name)}, ${esc(a.first_name)}</td>
     <td class="mid">${a.gender}</td><td>${a.weight} lb</td><td class="mid">${esc(a.sports||"")}</td><td class="mid">${esc(a.grad_year||"")}</td>
     <td>${S.tests.filter(t=>t.athlete_id===a.id).length}</td>
-    <td><button class="btn-del" onclick="A.delAthlete('${a.id}')">delete</button></td></tr>`).join("");
+    <td>${isAdmin()?`<button class="btn-del" onclick="A.delAthlete('${a.id}')">delete</button>`:""}</td></tr>`).join("");
   return `<div class="card"><div class="cardhead">ROSTER (${S.athletes.length})</div>
     ${S.athletes.length? `<table><thead><tr><th>Name</th><th>Gender</th><th>BW</th><th>Sport(s)</th><th>Class</th><th>Tests</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
     : `<p style="padding:22px" class="mid">No athletes yet. Launch the kiosk to enroll the first one.</p>`}</div>`;
@@ -430,7 +454,7 @@ function reportHTML(athleteView){
 
   const histRows = testsFor(a.id,S.histEx).sort((x,y)=>y.date.localeCompare(x.date)).map(t=>{
     const u = S.exercises.find(e=>e.id===S.histEx)?.unit||"";
-    return `<li style="padding:8px 0;border-top:1px solid #F1F2F4;display:flex;justify-content:space-between"><span>${t.date} — <b>${t.value} ${u}</b></span><button class="btn-del" onclick="A.delTest('${t.id}')">delete entry</button></li>`;}).join("");
+    return `<li style="padding:8px 0;border-top:1px solid #F1F2F4;display:flex;justify-content:space-between"><span>${t.date} — <b>${t.value} ${u}</b></span>${isAdmin()?`<button class="btn-del" onclick="A.delTest('${t.id}')">delete entry</button>`:""}</li>`;}).join("");
 
   return `<div class="stack">
     <div class="print-hide" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center">
@@ -550,7 +574,18 @@ function kioskHTML(){
 }
 
 /* ---------------- setup ---------------- */
+/* viewers: standards shown read-only */
+function viewerSetupHTML(){
+  const rows = S.exercises.map(ex=>`<tr><td><b>${esc(ex.name)}</b></td><td>${esc(ex.unit)}</td>
+    <td>${ex.kpi_type==="ratio"?"× body weight":"absolute"}</td><td>${ex.kpi_m??"—"}</td><td>${ex.kpi_f??"—"}</td></tr>`).join("");
+  return `<div class="stack">
+    <div class="warn"><b>Viewer access.</b> You can run the kiosk, add athletes and add test results. Changing standards or deleting anything is admin-only — ask Coach Benages.</div>
+    <div class="card"><div class="cardhead">EXERCISES &amp; KPI STANDARDS (read-only)</div>
+      <table style="margin-top:6px"><thead><tr><th>Exercise</th><th>Unit</th><th>Standard type</th><th>Male KPI</th><th>Female KPI</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </div>`;
+}
 function setupHTML(){
+  if(!isAdmin()) return viewerSetupHTML();
   const unitOpts = u => ["lb","kg","in","cm","sec","W"].map(x=>`<option ${u===x?"selected":""}>${x}</option>`).join("");
   const rows = S.exercises.map((ex,i)=>`<tr>
     <td><input value="${esc(ex.name)}" onchange="A.updEx(${i},'name',this.value)"></td>
@@ -593,12 +628,14 @@ const A = {
     try{ await DB.upsertAthlete(a); }catch(e){ dbFail(e); }
   },
   async delAthlete(id){
+    if(needAdmin()) return;
     const a=S.athletes.find(x=>x.id===id);
     if(!confirm(`Delete ${a.first_name} ${a.last_name} and all their tests? This can't be undone.`))return;
     S.athletes=S.athletes.filter(x=>x.id!==id); S.tests=S.tests.filter(t=>t.athlete_id!==id); render();
     try{ await DB.deleteAthlete(id); }catch(e){ dbFail(e); }
   },
   async delTest(id){
+    if(needAdmin()) return;
     if(!confirm("Delete this test entry? This can't be undone."))return;
     S.tests=S.tests.filter(t=>t.id!==id); render();
     try{ await DB.deleteTest(id); }catch(e){ dbFail(e); }
@@ -635,18 +672,21 @@ const A = {
   },
   /* setup */
   async updEx(i,k,v){
+    if(needAdmin()) return;
     const ex={...S.exercises[i]};
     ex[k]=(k==="kpi_m"||k==="kpi_f")?(v===""?null:+v):v;
     S.exercises[i]=ex; render();
     try{ await DB.upsertExercise(ex); }catch(e){ dbFail(e); }
   },
   async delEx(id){
+    if(needAdmin()) return;
     const ex=S.exercises.find(e=>e.id===id);
     if(!confirm(`Remove ${ex.name}? Past test entries stay in the database but won't display.`))return;
     S.exercises=S.exercises.filter(e=>e.id!==id); render();
     try{ await DB.deleteExercise(id); }catch(e){ dbFail(e); }
   },
   async addEx(){
+    if(needAdmin()) return;
     const g=id=>document.getElementById(id).value;
     const name=g("nx-name").trim(); if(!name){alert("Give the exercise a name.");return;}
     const ex={id:uid(),name,unit:g("nx-unit"),kpi_type:g("nx-type"),
@@ -674,6 +714,7 @@ async function doLogin(){
 async function onLoginSuccess(){
   document.getElementById('loginGate').classList.add('hidden');
   document.getElementById('appRoot').classList.remove('app-hidden');
+  await loadRole();
   try{ await DB.load(); setSyncBadge('ok','Synced'); }
   catch(e){ console.error(e); S.dbError = e.message||String(e); setSyncBadge('err','Sync failed'); }
   S.ready = true; render();
