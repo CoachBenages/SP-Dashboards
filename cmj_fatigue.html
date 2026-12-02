@@ -719,6 +719,55 @@ body.viewer .ed-pen{display:none}
 </div>
 
 <script type="module">
+/* In-page replacements for alert / confirm / prompt. Google Sites shows this page in a sandboxed frame
+   where browser pop-ups are silently blocked (confirm answers false, prompt answers null), so every
+   "double-check" and "are you sure?" is drawn on the page itself. */
+function nnDialog(message, opts){
+  opts = opts || {};
+  return new Promise(function(resolve){
+    var back = document.createElement('div');
+    back.setAttribute('style','position:fixed;inset:0;background:rgba(5,10,30,.6);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;font-family:inherit');
+    var box = document.createElement('div');
+    box.setAttribute('style','background:#fff;color:#111827;border-radius:14px;max-width:460px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden');
+    var head = document.createElement('div');
+    head.setAttribute('style','background:#002F55;color:#fff;font-weight:800;letter-spacing:.04em;padding:12px 18px;font-size:16px;border-bottom:3px solid #FF4800');
+    head.textContent = opts.title || (opts.ask || opts.input ? 'Please confirm' : 'Heads up');
+    var body = document.createElement('div');
+    body.setAttribute('style','padding:18px;font-size:15px;line-height:1.55;white-space:pre-wrap;max-height:50vh;overflow-y:auto');
+    body.textContent = String(message);
+    var inp = null;
+    if(opts.input){
+      inp = document.createElement('input'); inp.type='text'; inp.value = opts.value || '';
+      inp.setAttribute('style','display:block;width:100%;box-sizing:border-box;margin-top:12px;font:inherit;font-size:15px;padding:10px 12px;border:1px solid #D1D5DB;border-radius:8px;color:#111827;background:#fff');
+      body.appendChild(inp);
+    }
+    var foot = document.createElement('div');
+    foot.setAttribute('style','display:flex;gap:10px;justify-content:flex-end;padding:0 18px 18px');
+    function btn(label, primary, danger){
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+      b.setAttribute('style','font:inherit;font-weight:800;font-size:15px;border-radius:8px;padding:12px 20px;cursor:pointer;border:1px solid '
+        + (primary ? (danger ? '#DC2626;background:#DC2626;color:#fff' : '#002F55;background:#002F55;color:#fff') : '#D1D5DB;background:#fff;color:#111827'));
+      return b;
+    }
+    var cancelVal = opts.input ? null : false;
+    function done(v){ if(back.parentNode) back.parentNode.removeChild(back); resolve(v); }
+    if(opts.ask || opts.input){
+      var no = btn(opts.cancel || 'Cancel', false); no.onclick = function(){ done(cancelVal); };
+      foot.appendChild(no);
+    }
+    var yes = btn(opts.ok || (opts.ask || opts.input ? 'Yes, continue' : 'OK'), true, !!opts.danger);
+    yes.onclick = function(){ done(opts.input ? inp.value : true); };
+    foot.appendChild(yes);
+    if(inp) inp.onkeydown = function(e){ if(e.key==='Enter') yes.onclick(); if(e.key==='Escape') no.onclick(); };
+    back.onclick = function(e){ if(e.target === back) done(cancelVal); };
+    box.appendChild(head); box.appendChild(body); box.appendChild(foot); back.appendChild(box);
+    document.body.appendChild(back);
+    (inp || yes).focus();
+  });
+}
+const say = (m, t) => nnDialog(m, {title:t});
+const ask = (m, o) => nnDialog(m, Object.assign({ask:true}, o||{}));
+const askText = (m, v, o) => nnDialog(m, Object.assign({input:true, value:v||'', ok:'Save'}, o||{}));
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.38.0/+esm';
 
 const SUPABASE_URL = 'https://qyhlsoidbyiwlatpoewl.supabase.co';
@@ -1046,7 +1095,7 @@ async function loadAll(){
     sb.from('cmj_athletes').select('*'),
     sb.from('cmj_jumps').select('*')
   ]);
-  if(sp.error){ alert('Could not load data: '+sp.error.message); return; }
+  if(sp.error){ say('Could not load data: '+sp.error.message); return; }
   S.sports = sp.data||[]; S.teams = tm.data||[]; S.positions = ps.data||[];
   S.athletes = at.data||[]; S.jumps = jp.data||[];
   fillSportDropdowns();
@@ -1504,12 +1553,12 @@ window.submitCheckin = async function(){
   if(!medical){
     const norm = rollingAvgN(id, 21, today);
     if(norm.n>=2 && Math.abs(v-norm.avg)/norm.avg > 0.25 &&
-       !confirm(`Double-check your jump: ${v}" is a long way from your normal (about ${norm.avg.toFixed(1)}").\n\nOK = it's right, save it.\nCancel = let me fix it.`)) return;
+       !(await ask(`${v}" is a long way from your normal (about ${norm.avg.toFixed(1)}").\n\nIs that right?`, {title:'Double-check your jump', ok:"It's right, save it", cancel:'Let me fix it'}))) return;
   }
   if(br){
     const prev = weighIns(id).filter(j=>j.jump_date<today).pop();
     if(prev && Math.abs(bw-Number(prev.bodyweight_lb))/Number(prev.bodyweight_lb) > 0.07 &&
-       !confirm(`Double-check your bodyweight: ${bw} lb is very different from your last weigh-in.\n\nOK = it's right, save it.\nCancel = let me fix it.`)) return;
+       !(await ask(`${bw} lb is very different from your last weigh-in (${Number(prev.bodyweight_lb)} lb).\n\nIs that right?`, {title:'Double-check your bodyweight', ok:"It's right, save it", cancel:'Let me fix it'}))) return;
   }
   const row = {
     athlete_id:S.kioskAthlete.id, sport_id:S.kioskSport||S.kioskAthlete.sport_id, jump_date:todayStr(),
@@ -1584,10 +1633,10 @@ window.kioskStep = function(n){
 };
 
 /* ---------- REGISTRATION ---------- */
-window.openRegister = function(){
+window.openRegister = async function(){
   const teams = S.teams.filter(t=>t.sport_id===S.kioskSport);
   const poss = S.positions.filter(p=>p.sport_id===S.kioskSport);
-  if(!teams.length || !poss.length){ alert('This sport has no teams or positions yet. A coach needs to add them in the Admin tab.'); return; }
+  if(!teams.length || !poss.length){ say('This sport has no teams or positions yet. A coach needs to add them in the Admin tab.'); return; }
   fillSelect(document.getElementById('regTeam'), teams);
   fillSelect(document.getElementById('regPosition'), poss);
   document.getElementById('regMsg').innerHTML='';
@@ -2020,8 +2069,8 @@ window.saveInSeason = function(){
 window.endInSeason = function(){
   updateAthleteSeason({ in_season_until: addDays(todayStr(), -1) }, 'Season ended. Counted in attendance starting today.');
 };
-window.clearInSeason = function(){
-  if(!confirm('Remove the In Season setting completely? Past days will count toward attendance again.')) return;
+window.clearInSeason = async function(){
+  if(!(await ask('Remove the In Season setting completely? Past days will count toward attendance again.', {danger:true, ok:'Remove'}))) return;
   updateAthleteSeason({ in_season_sport:null, in_season_from:null, in_season_until:null }, 'In Season setting removed.');
 };
 
@@ -2058,8 +2107,8 @@ window.previewSeasonList = function(){
 window.applySeasonList = async function(){
   const r = S.insBulk; if(!r || !r.match.length) return;
   const from = document.getElementById('insBulkFrom').value, until = document.getElementById('insBulkUntil').value;
-  if(!from || !until || until<from){ alert('Check the dates: "Until" has to be on or after "From".'); return; }
-  if(!confirm(`Set ${r.match.length} athletes In Season from ${shortDate(from)} to ${shortDate(until)}?`)) return;
+  if(!from || !until || until<from){ say('Check the dates: "Until" has to be on or after "From".'); return; }
+  if(!(await ask(`Set ${r.match.length} athletes In Season from ${shortDate(from)} to ${shortDate(until)}?`))) return;
   let ok=0, fail=[];
   for(const m of r.match){
     const { error } = await sb.from('cmj_athletes').update({ in_season_sport:m.sport, in_season_from:from, in_season_until:until }).eq('id', m.a.id);
@@ -2132,7 +2181,7 @@ window.saveCheckin = async function(rid, origDate){
 
 window.deleteCheckin = async function(date){
   const a = S.athletes.find(x=>x.id===S.editId);
-  if(!confirm(`Delete ${a.first_name} ${a.last_name}'s check-in on ${shortDate(date)}?\n\nThey will show as ABSENT that day if it was a training day.`)) return;
+  if(!(await ask(`Delete ${a.first_name} ${a.last_name}'s check-in on ${shortDate(date)}?\n\nThey will show as ABSENT that day if it was a training day.`, {danger:true, ok:'Delete'}))) return;
   const { error } = await sb.from('cmj_jumps').delete().eq('athlete_id', a.id).eq('jump_date', date);
   if(error){ editMsg('Could not delete: '+esc(error.message)); return; }
   await reloadAndReopen(a.id, `Deleted ${shortDate(date)}.`);
@@ -2143,7 +2192,7 @@ window.moveCheckin = async function(rid, date){
   if(!toId) return;
   const from = S.athletes.find(x=>x.id===S.editId), to = S.athletes.find(x=>x.id===toId);
   if(rowOn(toId, date)){ editMsg(`${fullName(to)} already has a check-in on ${shortDate(date)}. Delete one of them instead.`); document.getElementById(`${rid}-move`).value=''; return; }
-  if(!confirm(`Move the ${shortDate(date)} check-in from ${from.first_name} ${from.last_name} to ${to.first_name} ${to.last_name}?`)){ document.getElementById(`${rid}-move`).value=''; return; }
+  if(!(await ask(`Move the ${shortDate(date)} check-in from ${from.first_name} ${from.last_name} to ${to.first_name} ${to.last_name}?`))){ document.getElementById(`${rid}-move`).value=''; return; }
   const { error } = await sb.from('cmj_jumps').update({ athlete_id:toId, sport_id:to.sport_id }).eq('athlete_id', from.id).eq('jump_date', date);
   if(error){ editMsg('Could not move: '+esc(error.message)+dupHint(error.message)); return; }
   await reloadAndReopen(from.id, `Moved ${shortDate(date)} to ${fullName(to)}.`);
@@ -2156,7 +2205,7 @@ window.mergeAthlete = async function(){
   const rows = S.jumps.filter(j=>j.athlete_id===from.id);
   const clash = rows.filter(j=>rowOn(toId, j.jump_date));
   const moving = rows.filter(j=>!rowOn(toId, j.jump_date));
-  if(!confirm(`Merge ${from.first_name} ${from.last_name} INTO ${to.first_name} ${to.last_name}?\n\n• ${moving.length} check-in(s) move over\n• ${clash.length} date(s) where both have a check-in keep ${to.first_name}'s entry\n• then ${from.first_name} ${from.last_name}'s duplicate record is deleted\n\nThis can't be undone.`)) return;
+  if(!(await ask(`Merge ${from.first_name} ${from.last_name} INTO ${to.first_name} ${to.last_name}?\n\n• ${moving.length} check-in(s) move over\n• ${clash.length} date(s) where both have a check-in keep ${to.first_name}'s entry\n• then ${from.first_name} ${from.last_name}'s duplicate record is deleted\n\nThis can't be undone.`, {danger:true, ok:'Merge'}))) return;
   for(const j of moving){
     const { error } = await sb.from('cmj_jumps').update({ athlete_id:toId, sport_id:to.sport_id }).eq('athlete_id', from.id).eq('jump_date', j.jump_date);
     if(error){ editMsg('Merge stopped: '+esc(error.message)); await loadAll(); return; }
@@ -2173,7 +2222,7 @@ window.mergeAthlete = async function(){
 window.deleteAthlete = async function(){
   const a = S.athletes.find(x=>x.id===S.editId);
   const n = S.jumps.filter(j=>j.athlete_id===a.id).length;
-  const typed = prompt(`Permanently delete ${a.first_name} ${a.last_name} and all ${n} of their check-ins?\n\nIf they just registered twice, use Merge instead.\n\nType DELETE to confirm.`);
+  const typed = await askText(`Permanently delete ${a.first_name} ${a.last_name} and all ${n} of their check-ins?\n\nIf they just registered twice, use Merge instead.\n\nType DELETE to confirm.`, '', {title:'Delete athlete', ok:'Delete', danger:true});
   if(typed===null) return;
   if(typed.trim().toUpperCase()!=='DELETE'){ editMsg('Not deleted. You have to type DELETE.'); return; }
   const r1 = await sb.from('cmj_jumps').delete().eq('athlete_id', a.id);
@@ -2186,20 +2235,20 @@ window.deleteAthlete = async function(){
 
 /* ---------- ADMIN: rename / delete sports, teams, positions ---------- */
 window.renameItem = async function(table, id, current){
-  const name = prompt('New name:', current);
+  const name = await askText('New name:', current, {title:'Rename'});
   if(name===null || !name.trim() || name.trim()===current) return;
   const { error } = await sb.from(table).update({ name:name.trim() }).eq('id', id);
-  if(error){ alert('Could not rename: '+error.message); return; }
+  if(error){ say('Could not rename: '+error.message); return; }
   await loadAll();
 };
 window.deleteItem = async function(table, id, name){
   const col = table==='cmj_sports' ? 'sport_id' : table==='cmj_teams' ? 'team_id' : 'position_id';
   const used = S.athletes.filter(a=>a[col]===id).length;
-  if(used){ alert(`${name} still has ${used} athlete(s). Move them in Edit Data first.`); return; }
-  if(table==='cmj_sports' && (S.teams.some(t=>t.sport_id===id) || S.positions.some(p=>p.sport_id===id))){ alert(`Delete ${name}'s teams and positions first.`); return; }
-  if(!confirm(`Delete ${name}?`)) return;
+  if(used){ say(`${name} still has ${used} athlete(s). Move them in Edit Data first.`); return; }
+  if(table==='cmj_sports' && (S.teams.some(t=>t.sport_id===id) || S.positions.some(p=>p.sport_id===id))){ say(`Delete ${name}'s teams and positions first.`); return; }
+  if(!(await ask(`Delete ${name}?`, {danger:true, ok:'Delete'}))) return;
   const { error } = await sb.from(table).delete().eq('id', id);
-  if(error){ alert('Could not delete: '+error.message); return; }
+  if(error){ say('Could not delete: '+error.message); return; }
   await loadAll();
 };
 
