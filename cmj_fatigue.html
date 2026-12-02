@@ -299,6 +299,7 @@ body.kiosk-locked .main{padding:12px}
 .ed-move{padding:5px 6px;border:1.5px solid var(--gray-border);border-radius:6px;max-width:120px;font-size:12px}
 .ed-actions{display:flex;gap:6px;align-items:center}
 .ed-tbl tr#new{background:#FFF6F1}
+.ed-tbl tr.dirty{background:#FFE9DC;outline:2px solid #FF4800;outline-offset:-2px}.ed-tbl tr.dirty .ed-actions .btn:not(.btn-del){background:#FF4800;color:#fff;border-color:#FF4800}
 .ed-pen{border:none;background:none;color:var(--text-soft);cursor:pointer;font-size:13px;padding:0 3px}
 .ed-pen:hover{color:var(--orange)}
 .ad-chip{display:inline-flex;align-items:center;gap:2px;background:var(--gray-bg);border:1px solid var(--gray-border);border-radius:6px;padding:2px 4px 2px 8px;margin:2px 3px 2px 0;font-weight:700;color:var(--navy);font-size:12px}
@@ -1949,7 +1950,35 @@ window.switchTab = function(btn, tab){
 /* ---------- EDIT DATA (coach only) ----------
    Fix anything: athlete profile, any check-in on any date, move a check-in to the
    right athlete, merge a duplicate registration, delete. Hidden while kiosk-locked. */
-const editMsg = (html, ok) => { const el=document.getElementById('editMsg'); if(el){ el.className = ok?'ed-msg ok':'ed-msg err'; el.innerHTML = html; } };
+// Edit Data messages: the message box sits at the top of the profile card, out of sight when you're
+// working in the check-in table, so errors also pop an in-page dialog and saves show a toast at the bottom.
+const editMsg = (html, ok) => {
+  const el=document.getElementById('editMsg');
+  if(el){ el.className = ok?'ed-msg ok':'ed-msg err'; el.innerHTML = html; }
+  const tmp=document.createElement('div'); tmp.innerHTML = html; const text = tmp.textContent;
+  if(ok) edToast(text); else say(text, 'Not saved');
+};
+function edToast(text){
+  let t=document.getElementById('edToast');
+  if(!t){ t=document.createElement('div'); t.id='edToast';
+    t.setAttribute('style','position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1E7A43;color:#fff;font-weight:800;font-size:15px;padding:12px 22px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.3);z-index:99998;transition:opacity .3s');
+    document.body.appendChild(t); }
+  t.textContent = '✓ '+text; t.style.opacity='1';
+  clearTimeout(edToast._h); edToast._h = setTimeout(()=>{ t.style.opacity='0'; }, 2600);
+}
+// a check-in row you've changed but not saved turns orange, so a missed Save is obvious
+document.addEventListener('input', e=>{
+  const tr = e.target.closest && e.target.closest('.ed-tbl tbody tr');
+  if(!tr || tr.id==='new' || (e.target.classList && e.target.classList.contains('ed-move'))) return;
+  tr.classList.add('dirty');
+  const b = tr.querySelector('.ed-actions .btn:not(.btn-del)'); if(b) b.textContent='Save changes';
+});
+document.addEventListener('change', e=>{
+  const tr = e.target.closest && e.target.closest('.ed-tbl tbody tr');
+  if(!tr || tr.id==='new' || e.target.classList.contains('ed-move')) return;
+  tr.classList.add('dirty');
+  const b = tr.querySelector('.ed-actions .btn:not(.btn-del)'); if(b) b.textContent='Save changes';
+});
 const dupHint = msg => /duplicate|unique|conflict/i.test(msg||'') ? ' That athlete already has a check-in on that date. Edit or delete that one instead.' : '';
 
 window.renderEditSearch = function(){
