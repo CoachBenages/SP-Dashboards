@@ -169,6 +169,24 @@ table.rt td{vertical-align:middle}
 .rep-h3 .small{letter-spacing:0;text-transform:none;font-weight:600}
 .rep-list{font-size:13px;line-height:1.9}
 .rep-key{font-size:11px;color:var(--text-soft);line-height:1.6;margin-top:16px;padding:10px 12px;background:var(--gray-bg);border-radius:8px}
+/* leaderboards */
+.lb-sub{font-size:11px;font-weight:900;letter-spacing:.16em;text-transform:uppercase;color:var(--text-soft);margin:14px 0 8px}
+.lb-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.lb-card{background:#001B33;color:#fff;border-radius:12px;overflow:hidden;border-top:4px solid var(--orange);break-inside:avoid}
+.lb-card-h{padding:10px 12px 8px;border-bottom:1px solid rgba(255,255,255,.12)}
+.lb-card-t{font-size:14px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.lb-card-s{font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.6;white-space:nowrap;margin-top:2px}
+.lb-row{display:grid;grid-template-columns:26px 1fr auto;align-items:center;gap:8px;padding:7px 12px}
+.lb-row+.lb-row{border-top:1px solid rgba(255,255,255,.07)}
+.lb-medal{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:900;color:#001B33}
+.lb-m1{background:#F5C542}.lb-m2{background:#C9D1DD}.lb-m3{background:#D08A4E}
+.lb-who{min-width:0}
+.lb-nm{font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-meta{font-size:10px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-v{font-size:20px;font-weight:900;white-space:nowrap}
+.lb-row.lb-1 .lb-v{color:#F5C542}
+.lb-empty{padding:12px;font-size:12px;opacity:.6}
+@media(max-width:760px){.lb-grid{grid-template-columns:1fr}}
 
 /* ===================== KIOSK (dark, athlete-facing) ===================== */
 #panel-kiosk{background:radial-gradient(1200px 600px at 85% -10%,#0A3A66 0%,transparent 60%),var(--k-bg);border-radius:18px;padding:28px 18px 40px;color:#fff;min-height:calc(100vh - 230px)}
@@ -276,6 +294,14 @@ body.kiosk-locked .main{padding:12px}
   table{font-size:10px} td,th{padding:5px 6px}
   tr,.tile{break-inside:avoid}
   .rep-h3{break-after:avoid}
+  .lb-grid{grid-template-columns:repeat(3,1fr)!important}
+  .lb-card{break-inside:avoid}
+  .lb-grid{gap:8px}
+  .lb-row{grid-template-columns:18px 1fr auto;gap:6px;padding:6px 8px}
+  .lb-card-h{padding:8px 8px 6px}
+  .lb-medal{width:18px;height:18px;font-size:9px}
+  .lb-nm{font-size:10.5px;letter-spacing:-.01em}
+  .lb-v{font-size:15px}
   .tile .tv{font-size:26px}
 }
 
@@ -1818,6 +1844,50 @@ const legendHTML = `<div class="rep-key"><b>Readiness:</b> READY = no flags · M
   <b>Wellness:</b> avg of 5 (5 = good) — Green 4+, Yellow 3–3.9, Orange 2–2.9, Red under 2; any single answer of 1–2 is flagged.
   <b>Bodyweight:</b> 7-day avg vs start weight — 5+ lb toward the athlete's goal is green, 5+ lb the wrong way is red (maintain/gain: down is wrong; lose: up is wrong); 💧 = 2%+ under last week.</div>`;
 
+/* ---------- LEADERBOARDS (top 3 by position group and by class) ---------- */
+// Class label for a grad year, based on the school year the report date falls in (Jul–Jun).
+function classLabel(gy, ds){
+  if(!gy) return 'No Grad Year';
+  const d=new Date(ds+'T12:00:00'), endYr=d.getMonth()>=6 ? d.getFullYear()+1 : d.getFullYear();
+  const grade=12-(Number(gy)-endYr);
+  const nm={9:'Freshmen',10:'Sophomores',11:'Juniors',12:'Seniors'}[grade];
+  return nm || '';
+}
+// entries: [{a, v}] = one best jump per athlete. Top 3 places; a tie for 3rd keeps everyone tied.
+function lbTop(entries){
+  const s=[...entries].sort((x,y)=>y.v-x.v || x.a.last_name.localeCompare(y.a.last_name));
+  const out=[]; let place=0, prev=null;
+  s.forEach((e,i)=>{ if(e.v!==prev){ place=i+1; prev=e.v; } if(place<=3) out.push({...e, place}); });
+  return out;
+}
+function lbCard(title, sub, entries, metaFn){
+  const top=lbTop(entries);
+  const tied=p=>top.filter(e=>e.place===p).length>1;
+  return `<div class="lb-card"><div class="lb-card-h"><div class="lb-card-t">${title}</div><div class="lb-card-s">${sub}</div></div>${
+    top.length ? top.map(e=>`<div class="lb-row lb-${e.place}"><div class="lb-medal lb-m${e.place}">${tied(e.place)?'T':''}${e.place}</div>
+      <div class="lb-who"><div class="lb-nm">${fullName(e.a)}</div><div class="lb-meta">${metaFn(e.a)}</div></div>
+      <div class="lb-v">${e.v.toFixed(1)}&quot;</div></div>`).join('')
+    : '<div class="lb-empty">No jumps recorded.</div>'}</div>`;
+}
+function leaderboardsHTML(entries, sportId, ds, label){
+  if(!entries.length) return '';
+  const positions=S.positions.filter(p=>p.sport_id===sportId && entries.some(e=>e.a.position_id===p.id));
+  const years=[...new Set(entries.map(e=>e.a.grad_year).filter(Boolean))].sort((a,b)=>a-b);
+  let html=`<h3 class="rep-h3">Leaderboard <span class="muted small">· top 3 ${label}</span></h3>`;
+  if(positions.length){
+    html+=`<div class="lb-sub">By Position Group</div><div class="lb-grid">${
+      positions.map(p=>{ const es=entries.filter(e=>e.a.position_id===p.id);
+        return lbCard(esc(p.name), `${es.length} jumped`, es, a=>`${teamName(a.team_id)} · ${a.grad_year?`&#39;${String(a.grad_year).slice(-2)}`:'—'}`); }).join('')}</div>`;
+  }
+  if(years.length){
+    html+=`<div class="lb-sub">By Class</div><div class="lb-grid">${
+      years.map(y=>{ const es=entries.filter(e=>Number(e.a.grad_year)===Number(y));
+        const cl=classLabel(y, ds);
+        return lbCard(`Class of ${esc(y)}`, `${cl?cl+' · ':''}${es.length} jumped`, es, a=>`${posName(a.position_id)} · ${teamName(a.team_id)}`); }).join('')}</div>`;
+  }
+  return html;
+}
+
 function buildDaily(){
   const sportId=document.getElementById('reportSport').value;
   const d=document.getElementById('reportDate').value||todayStr();
@@ -1834,6 +1904,7 @@ function buildDaily(){
   html+=`<h3 class="rep-h3">Top 5 Jumpers</h3>`;
   html+= top.length?`<table><thead><tr><th>#</th><th>Name</th><th>Team</th><th>Position</th><th>CMJ</th></tr></thead><tbody>${
     top.map((r,i)=>`<tr><td>${i+1}</td><td>${fullName(r.a)}</td><td>${teamName(r.a.team_id)}</td><td>${posName(r.a.position_id)}</td><td>${r.c.v}"</td></tr>`).join('')}</tbody></table>`:'<div class="empty">No jumps recorded.</div>';
+  html+=leaderboardsHTML(rows.filter(r=>r.c.v!=null).map(r=>({a:r.a, v:r.c.v})), sportId, d, 'jumpers today');
   if(absent.length) html+=`<h3 class="rep-h3">Absent (${absent.length})</h3><div class="rep-list">${absent.sort((a,b)=>a.last_name.localeCompare(b.last_name)).map(a=>`${fullName(a)} <span class="muted">${teamName(a.team_id)}</span>`).join(' · ')}</div>`;
   if(insList.length) html+=`<h3 class="rep-h3">In Season &mdash; Other Sport (${insList.length}) <span class="muted small">· not counted in attendance</span></h3>${inSeasonListHTML(insList,d,{print:true})}`;
   html+=`<h3 class="rep-h3">All Check-Ins (${rows.length})</h3>${readinessTable(rows,{print:true})}${legendHTML}</div>`;
@@ -1904,6 +1975,13 @@ function buildWeekly(){
     <div class="tile"><div class="tl">Bodyweight</div><div class="tv tv-sm"><span class="g">✓${onTrack}</span> <span class="r">✕${offTrack}</span></div><div class="ts">5+ lb toward goal · 5+ lb wrong way</div></div>
     ${insWeek.length?`<div class="tile t-inseason"><div class="tl">In Season</div><div class="tv">${insWeek.length}</div><div class="ts">other sport &middot; not counted</div></div>`:''}
   </div>`;
+
+  // best jump of the week per athlete (athletes in another sport are left out)
+  const lbEntries = roster.map(a=>{
+    const vs=S.jumps.filter(j=>j.athlete_id===a.id && !j.is_medical && j.cmj_inches!=null && j.jump_date>=ws && j.jump_date<=we).map(j=>Number(j.cmj_inches));
+    return vs.length ? { a, v:Math.max(...vs) } : null;
+  }).filter(Boolean);
+  html+=leaderboardsHTML(lbEntries, sportId, upto, "by best jump this week");
 
   const attn = data.filter(x=>x.reasons.length).sort((x,y)=>y.reasons.length-x.reasons.length);
   html+=`<h3 class="rep-h3 red">Needs Attention (${attn.length})</h3>`;
