@@ -195,10 +195,20 @@ input:focus,select:focus{outline:2px solid var(--orange);border-color:var(--oran
   @page{margin:.6in}
 }
 @media (max-width:700px){.grid2{grid-template-columns:1fr}.banner{flex-direction:column}.banner h2{font-size:26px}}
+/* No-scroll number fields: hide spinner arrows so a swipe/wheel can't nudge a typed value */
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 </style>
 </head>
 <body>
 <div id="app"><div class="loading">Loading the Huskies board…</div></div>
+<script>
+/* Block accidental value changes on number fields: a trackpad swipe or mouse wheel over a
+   focused number box used to change the typed weight. Now the box lets go of focus first,
+   so the page scrolls and the number stays exactly as typed. Arrow keys are blocked too. */
+document.addEventListener('wheel',function(e){var t=e.target;if(t&&t.tagName==='INPUT'&&t.type==='number'&&document.activeElement===t)t.blur();},{passive:true,capture:true});
+document.addEventListener('keydown',function(e){var t=e.target;if(t&&t.tagName==='INPUT'&&t.type==='number'&&(e.key==='ArrowUp'||e.key==='ArrowDown'))e.preventDefault();},true);
+</script>
 <script>
 /* =====================================================================
    CONFIG — paste your Supabase project values here.
