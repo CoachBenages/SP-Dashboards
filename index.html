@@ -223,7 +223,9 @@ document.addEventListener('keydown',function(e){var t=e.target;if(t&&t.tagName==
    FALLBACK_CODE is only used if Supabase isn't configured below.
    --------------------------------------------------------------- */
 const ACCESS = { FALLBACK_CODE: "Huskies2026", HOURS: 12 };
-const BUILD = "v33";   // shown in the header so you can confirm which version loaded
+const BUILD = "v34";   // shown in the header so you can confirm which version loaded
+/* v34: Board > Class period has "All S&P Periods". It prints every class period in one PDF,
+   grouped by period (title page + bookmark each) and leaves out athletes with no period. */
 /* v33: ADMIN vs VIEWER. The database is the real lock (only cmj_admins can change/delete
    test results, delete athletes, or edit Setup). This file just hides the buttons viewers
    can't use and shows who is signed in as what. Add admins in Supabase: cmj_admins table. */
@@ -240,6 +242,7 @@ const DEFAULT_PERIODS = ["P1 Urban","P1 Mac","P2 Benages","P2 Arthurs","P3 Arthu
 const DEFAULT_SPORTS = ["Football","B Soccer","G Soccer","G Volleyball","B Volleyball","B XC","G XC","Flag Football","B Tennis","G Tennis","B Swimming","G Swimming","Field Hockey","Cheer","Dance","B Golf","G Golf","B Wrestling","G Wrestling","B Basketball","G Basketball","B Gymnastics","G Gymnastics","B Lacrosse","G Lacrosse","B Track","G Track","B Water Polo","G Water Polo","Baseball","Softball"];
 const DEFAULT_GRADYEARS = ["2026","2027","2028","2029","2030","2031"];
 const UNASSIGNED = "— Unassigned —";
+const ALL_SP = "— All S&P Periods —";   /* v34: everyone in any class period on the Setup list */
 const DEFAULT_TERM = "2026-27 S1";
 const DEFAULT_STALE = 30;            /* v27: days before a test date is flagged orange */
 const STALE_OPTIONS = [30,60,90];
@@ -759,7 +762,7 @@ function dateFilterHTML(){
 function filteredAthletes(){
   return S.athletes.filter(a=>
     (S.f.gender==="All"||a.gender===S.f.gender)&&
-    (S.f.period==="All"||listOf(a.periods).includes(S.f.period))&&
+    (S.f.period==="All"||(S.f.period===ALL_SP?listOf(a.periods).some(p=>S.periods.includes(p)):listOf(a.periods).includes(S.f.period)))&&
     (S.f.sport==="All"||listOf(a.sports).includes(S.f.sport)));
 }
 /* v27: who in the current filters has NO entry in the window (one lift, or any lift). */
@@ -825,7 +828,7 @@ function boardHTML(){
   const opts=(arr,cur)=>["All",...arr].map(x=>`<option ${cur===x?"selected":""}>${esc(x)}</option>`).join("");
   return `<div class="stack">
     <div class="card filters">
-      <label class="f"><span class="lab">Class period</span><select onchange="A.setF('period',this.value)">${opts(S.periods,S.f.period)}</select></label>
+      <label class="f"><span class="lab">Class period</span><select onchange="A.setF('period',this.value)">${opts([ALL_SP,...S.periods],S.f.period)}</select></label>
       <label class="f"><span class="lab">Sport</span><select onchange="A.setF('sport',this.value)">${opts(S.sports,S.f.sport)}</select></label>
       <label class="f"><span class="lab">Gender</span><select onchange="A.setF('gender',this.value)"><option ${S.f.gender==="All"?"selected":""}>All</option><option ${S.f.gender==="Male"?"selected":""}>Male</option><option ${S.f.gender==="Female"?"selected":""}>Female</option></select></label>
       <label class="f"><span class="lab">Exercise</span><select onchange="A.setF('ex',this.value)"><option value="All">All</option>${S.exercises.map(e=>`<option value="${e.id}" ${S.f.ex===e.id?"selected":""}>${esc(e.name)}</option>`).join("")}</select></label>
@@ -1573,6 +1576,37 @@ function buildBatchPDF(list){
   return d;
 }
 
+/* v34: [{period, list}] in Setup order, empty periods skipped. An athlete tagged with two
+   periods appears under both, so each stack matches printing that period by itself. */
+function groupByPeriod(list){
+  return S.periods.map(p=>({period:p, list:list.filter(a=>listOf(a.periods).includes(p))})).filter(g=>g.list.length);
+}
+/* v34: one PDF for every class period: title page, then one athlete per page */
+function buildPeriodsPDF(groups, sub){
+  const { jsPDF } = window.jspdf;
+  const d = new jsPDF({unit:"pt", format:"letter"});
+  groups.forEach((g,i)=>{
+    if(i>0) d.addPage();
+    d.outline.add(null, `${g.period} (${g.list.length})`, {pageNumber:d.getNumberOfPages()});
+    drawPeriodTitle(d, g, sub);
+    g.list.forEach(a=>{ d.addPage(); drawReportPage(d, a, false); });
+  });
+  drawPillarFooters(d);
+  return d;
+}
+function drawPeriodTitle(d, g, sub){
+  const W=PDF_W, M=PDF_M, n=g.list.length;
+  d.setFillColor(...NAVY_RGB); d.roundedRect(M,250,W-2*M,230,6,6,"F");
+  try{ d.addImage(LOGO,"PNG",W/2-48,270,96,84); }catch(e){}
+  d.setFont("helvetica","bold"); d.setTextColor(255,255,255); d.setFontSize(40);
+  while(d.getTextWidth(g.period)>W-2*M-40 && d.getFontSize()>12) d.setFontSize(d.getFontSize()-1);
+  d.text(g.period, W/2, 405, {align:"center"});
+  d.setTextColor(...ORANGE_RGB); d.setFontSize(13);
+  d.text(`${n} ATHLETE REPORT${n===1?"":"S"}`, W/2, 432, {align:"center"});
+  d.setTextColor(199,210,224); d.setFont("helvetica","normal"); d.setFontSize(10);
+  d.text([sub, `Printed ${fmtDate(today(),true)}`].filter(Boolean).join("   ·   "), W/2, 455, {align:"center"});
+}
+
 function drawPillarFooters(d){
   const W=PDF_W, H=PDF_H, M=PDF_M;
   const pages=d.getNumberOfPages();
@@ -1902,6 +1936,7 @@ const A={
       (x.last_name||"").localeCompare(y.last_name||"")||(x.first_name||"").localeCompare(y.first_name||""));
     if(!list.length){ say("No athletes match the current filters."); return; }
     if(!window.jspdf){ say("PDF library didn't load — check your internet connection and refresh."); return; }
+    if(S.f.period===ALL_SP) return this.periodsPDF(list);   /* v34 */
     const scope=[S.f.period!=="All"?S.f.period:null, S.f.sport!=="All"?S.f.sport:null, S.f.gender!=="All"?S.f.gender:null].filter(Boolean);
     const label=scope.length?scope.join(" · "):"ALL athletes (no filter set)";
     const ok=await ask(`Build one PDF with ${list.length} athlete report${list.length===1?"":"s"} — one per page, sorted by last name.\n\nGroup: ${label}${winActive()?"\n\nNote: the date range doesn't change the reports — each page shows the athlete's full history, current numbers and last-tested dates.":""}\n\nOpen the file and print it double-sided OFF so each athlete gets their own sheet.`,
@@ -1910,6 +1945,19 @@ const A={
     try{
       const doc=buildBatchPDF(list);
       doc.save(`Reports_${safeName(scope.join("_")||"All")}_${today()}.pdf`);
+    }catch(e){ console.error(e); say("Couldn't build the PDF: "+(e.message||e)); }
+  },
+  /* v34: every class period in one PDF */
+  async periodsPDF(list){
+    const groups=groupByPeriod(list);
+    const sub=[S.f.sport,S.f.gender].filter(x=>x!=="All");
+    const reports=groups.reduce((n,g)=>n+g.list.length,0), pages=reports+groups.length, extra=reports-list.length;
+    const ok=await ask(`Build one PDF with ${groups.length} class period${groups.length===1?"":"s"} and ${reports} athlete report${reports===1?"":"s"}.\n\nEach period starts with a title page, then one athlete per page by last name. Use the PDF's bookmarks to jump to one period.${sub.length?`\n\nFilter: ${sub.join(" · ")}`:""}${extra?`\n\n${extra} extra page${extra===1?"":"s"}: athletes tagged with more than one period print under each one.`:""}${winActive()?"\n\nNote: the date range doesn't change the reports — each page shows the athlete's full history, current numbers and last-tested dates.":""}\n\nPrint with double-sided OFF so each athlete gets their own sheet.`,
+      {title:"Print every S&P period", ok:`BUILD ${pages} PAGES`});
+    if(!ok) return;
+    try{
+      const doc=buildPeriodsPDF(groups, sub.join(" · "));
+      doc.save(`Reports_All_SP_Periods_${sub.length?safeName(sub.join("_"))+"_":""}${today()}.pdf`);
     }catch(e){ console.error(e); say("Couldn't build the PDF: "+(e.message||e)); }
   },
   emailDraft(id){
